@@ -34,6 +34,10 @@ services:
       - MQTT_CA_FILE=${MQTT_CA_FILE:-/app/local_data/mqtt/certs/ca.crt}
       - ANX_EDGE_INFERENCE_URL=${ANX_EDGE_INFERENCE_URL:-http://anx-inference:3055}
       - ANX_EDGE_LOCAL_TOKEN_FILE=${ANX_EDGE_LOCAL_TOKEN_FILE:-/app/local_data/edge/local-trust.token}
+      # Privileged OS bridge (network contracts, Wi-Fi/BT, host actions).
+      - ANX_BRIDGE_OS_URL=${ANX_BRIDGE_OS_URL:-http://host.docker.internal:3060}
+      - ANX_BRIDGE_OS_LOCAL_TOKEN=${ANX_BRIDGE_OS_LOCAL_TOKEN:-}
+      - ANX_BRIDGE_OS_CAPABILITIES=${ANX_BRIDGE_OS_CAPABILITIES:-bridge_network,bridge_os_system}
     entrypoint: ["/bin/sh", "/app/failsafe-entrypoint.sh"]
     command: ["/app/anx-assets-node"]
     volumes:
@@ -54,6 +58,9 @@ services:
     cap_add:
       - NET_ADMIN
       - NET_RAW
+    extra_hosts:
+      # Reach the host-network bridge from the compose network (Linux).
+      - "host.docker.internal:host-gateway"
     depends_on:
       victoriametrics:
         condition: service_started
@@ -70,6 +77,38 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
+
+  # Privileged OS bridge (anx-bridge-os). Runs on the host network so it can
+  # manage NetworkManager/BlueZ; the unprivileged node reaches it over TCP with
+  # a shared token. Disable with ANX_BRIDGE_OS_DISABLED=1 (see README).
+  anx-bridge-os:
+    logging: *default-logging
+    image: ${ANX_BRIDGE_OS_IMAGE:-eu1.dockerreg.sdk.assetsnexus.org/anx.asset.bridge.os}:${ANX_BRIDGE_OS_TAG:-latest}
+    container_name: anx-ipc-bridge-os
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      - ANX_BRIDGE_OS_LOCAL_TOKEN=${ANX_BRIDGE_OS_LOCAL_TOKEN:-}
+      - ANX_BRIDGE_OS_BIND=${ANX_BRIDGE_OS_BIND:-0.0.0.0:3060}
+      - ANX_ENVIRONMENT=${ANX_ENVIRONMENT:-sandbox}
+    volumes:
+      - ./data/bridge:/etc/anx-bridge-os:ro
+      - ./volumes/bridge:/var/lib/anx-bridge-os
+      - /run/dbus:/run/dbus:rw
+      - /var/run/dbus:/var/run/dbus:rw
+      - /sys/class/net:/sys/class/net:ro
+      - /proc/net:/proc/net:ro
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/anx-bridge-os", "--config", "/etc/anx-bridge-os/bridge.json", "--selftest"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
 
   victoriametrics:
     logging: *default-logging

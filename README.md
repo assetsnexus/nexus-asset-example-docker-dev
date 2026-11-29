@@ -4,6 +4,8 @@ GitHub-ready Docker Compose example for running **one** [anx-assets-node](https:
 
 **Topology: one asset per IPC.** For 3+ assets of different blueprint types, clone this directory (or run the same steps) on each machine. Several `anx-assets-node` processes on one host are unsupported here (USB watcher takes the first init folder; BLE can only advertise one `ANX-NEW` per adapter).
 
+**Mode: solo asset (default).** `./up.sh` sets `OPERATION_MODE=single_asset`. `prepare.sh` writes `data/config/general.yml` with `mode: SingleAsset` (it rewrites a lowercase `single_asset` if that is what is on disk). `assetsRegistry.enabled: true` in the pairing file means this node registers with a registry. This process is a registry only when `regionNode.assetsRegistryId` is set. That is not what this example starts. See [Region, registry, and advertised endpoints](#region-registry-and-advertised-endpoints).
+
 Windows is untested.
 
 ## Ship (one command)
@@ -41,6 +43,7 @@ Edge AI pulls `eu1.dockerreg.sdk.assetsnexus.org/nexus/inference/anx.inference.b
 |---------|---------|-------------|--------|
 | `anx-assets-node` | *(always)* | **Required** | The asset runtime |
 | VictoriaMetrics | *(always)* | **Required** | Local metrics buffer / flush target for the node |
+| `anx-bridge-os` | *(always)* | **Required for network/BT contracts** | Privileged OS bridge (Wi-Fi/BT, network contracts, host actions). Runs on the host network, token-authenticated. Disable with `ANX_BRIDGE_OS_DISABLED=1` (see below) |
 | Postgres, MongoDB, Redis | `registry-db` | Optional | Safe to omit on small boxes today (node does not require live DB clients at startup). Keep when you want the same data stores as a full portal ZIP, or to share Mongo/Redis with a future inference sidecar |
 | Mosquitto (MQTT) | `oem` | Optional | Broker for OEM / plant integrations |
 | Node-RED | `oem` | Optional | Prototype / site business logic as a **consumer** of the asset API — not required by the node |
@@ -68,6 +71,32 @@ docker compose up -d
 ```
 
 `prepare.sh` writes `data/config/database.yaml` with `enabled: true` only for profiles that will run.
+
+## Privileged OS bridge (`anx-bridge-os`)
+
+The bridge is the **only** privileged component; `anx-assets-node` stays
+unprivileged and reaches the bridge over TCP with a shared token. It is included
+by default (image `eu1.dockerreg.sdk.assetsnexus.org/anx.asset.bridge.os`).
+
+- **Disable it** (e.g. a node with no network/BT contracts): set
+  `ANX_BRIDGE_OS_DISABLED=1` in `.env` before `./prepare.sh`, or remove the
+  `anx-bridge-os` service from `docker-compose.yml`. The node then runs without
+  the bridge (network commands answer `BRIDGE_UNAVAILABLE`).
+- **Capabilities** — the node gates bridge commands by capability. Set
+  `ANX_BRIDGE_OS_CAPABILITIES` (default `bridge_network,bridge_os_system`).
+  `bridge_network` covers Wi-Fi/BT/network contracts; `bridge_os_system` is the
+  read-only `os.system` diagnosis.
+- **Whitelist / blacklist** — the bridge only serves commands on its whitelisted
+  modules (see `asset-bridge-os` `config/whitelist.example.json`). To restrict a
+  deployment, edit `data/bridge/bridge.json` (`whitelistPath`) and the whitelist
+  file; the bridge refuses anything outside it. The node's capability gate is the
+  first layer, the bridge whitelist the second.
+- **Production hardening** — the container config is dev-mode (no mTLS) but
+  token-authenticated. For a hardened host install use the unix socket + mTLS +
+  whitelist from the bridge's `deploy/` (systemd unit + AppArmor).
+- **Self-build** — see `asset-bridge-os` (GitHub
+  `https://github.com/assetsnexus/asset-bridge-os`); set `ANX_BRIDGE_OS_IMAGE`
+  to your built image.
 
 ## Four init options
 
@@ -117,7 +146,7 @@ curl -sS -X POST http://127.0.0.1:28480/command/anx.asset.pairing.redeem \
   -d '{"command":"anx.asset.pairing.redeem","payload":{"url":"https://REGISTRY_URL/api/public/asset-pairing/redeem","token":"TOKEN","role":"primary"}}'
 ```
 
-Replace `REGISTRY_URL` with a registry origin from the wizard (full path ends with `/api/public/asset-pairing/redeem`); replace `TOKEN` with the one-time secret. Do **not** paste a region public URL. Use `"role":"secondary"` only when pairing an HA replica after a primary already exists.
+Replace `REGISTRY_URL` with one **public HTTPS origin** of the assets registry from the wizard (the origin only, then `/api/public/asset-pairing/redeem`). That origin is the registry `publicEndpoints` URL, not the registry process REST listen port and not a region host. Replace `TOKEN` with the one-time secret. Use `"role":"secondary"` only when pairing an HA replica after a primary already exists.
 
 If the registry HTTPS certificate is signed by your own CA, copy that PEM to `data/certs/registry-ca.crt` and add optional `caFile` (path inside the container). Pass `caPem` instead when you want the PEM inline. Use one of the two, not both. On success the node stores it as `data/certs/custom-ca.crt` and points `assetsRegistry.caCert` at that file. To skip verification instead, add `"ignoreSslErrors":true`. That is stored as `assetsRegistry.ignoreSslErrors` for later registry calls. See the anx-assets-node README section **Custom CAs**.
 
@@ -147,7 +176,8 @@ cd nexus-asset-example-docker-dev
 **Pairing-link example** (after portal create; substitute real values):
 
 ```bash
-# REGISTRY_URL: one of the assets-registry redeem URLs from the portal (not a region host)
+# REGISTRY_URL: public HTTPS origin of the assets registry from the portal
+# (not a region host, not the registry process listen port)
 # TOKEN: one-time secret shown once at link creation
 curl -sS -X POST http://127.0.0.1:28480/command/anx.asset.pairing.redeem \
   -H 'content-type: application/json' \
@@ -156,28 +186,80 @@ curl -sS -X POST http://127.0.0.1:28480/command/anx.asset.pairing.redeem \
 
 If that URL fails, re-run the same curl with another registry alternative listed in the portal (do not invent URLs or use region public URLs). Role `primary` is required for the first edge node; use `secondary` only for an additional replica. Add `"caFile":"/app/local_data/certs/registry-ca.crt"` when the registry certificate is signed by a CA you placed in `data/certs/`.
 
-## Region and registry endpoints
+## Region, registry, and advertised endpoints
 
-Pairing writes `data/config/region-registration.yaml`. Day to day you do not type a region URL. The portal ZIP, the USB init folder, and Bluetooth provisioning all carry the same list.
+Pairing writes `data/config/region-registration.yaml`. Day to day you do not type a region URL. The portal ZIP, the USB init folder, and Bluetooth provisioning all carry the same list. Placeholders below are documentation only. Do not commit real hostnames, tokens, or certificates.
 
-**Edge (this IPC, one asset).** `regionNode.endpoints` is every public origin of the region: the node’s `publicEndpoints` plus `publicUrl` and `alternativeUrls`. `assetsRegistry.endpoints` is every registry `publicEndpoints` entry plus every **enabled** `endpointConfigs` URL (intranet and online). A dev box that must point at an intranet registry and an online region at the same time is the exception: edit those two lists in `data/config/region-registration.yaml` after import. Leave them alone after a normal pair.
+### Where this solo node connects
 
-**Registry mode** (this process registers as an assets registry, `regionNode.assetsRegistryId` set, `assetsRegistry.enabled` false). Set `regionNode.endpoints` to the region origins to register into. Example and default seed:
+`regionNode.assetId` is this asset. A solo file has no `regionNode.assetsRegistryId`.
+
+`regionNode.endpoints` is every public origin of the region: the region node’s `publicEndpoints`, plus `publicUrl` and `alternativeUrls`.
+
+`assetsRegistry.enabled: true` means “register with a registry”. It does not mean this process is the registry. `assetsRegistry.endpoints` is every registry `publicEndpoints` entry plus every **enabled** `endpointConfigs` URL (the public HTTPS origin and intranet URLs). The pairing redeem URL is one of those public HTTPS origins. A box that must point at an intranet registry and an online region at the same time is the exception: edit those two lists after import. Leave them alone after a normal pair.
+
+The node picks the lowest-latency origin that answers `GET /health`. While that origin stays up, it probes the full list **once every 5 minutes** (`endpointProbeIntervalSec`, default 300). Heartbeats (60s) go only to the winner and do not fan out. If the winner fails, it probes immediately and fails over. A URL that appears only inside a health response is used when its certificate chains to `caCert` (`../certs/region-ca.crt` from the pairing bundle). Health JSON cannot send the node to an arbitrary host.
+
+### What this solo node advertises
+
+Register and heartbeat send `endpointUrls` for enabled `rest`, `grpc`, and `websocket` rows in `data/config/endpoints.yaml`. The portal ZIP, USB init, and pairing write that file. When it is absent, the node synthesizes the same names from `general.yml` listen ports. `internal`, `prometheus`, and `bluetooth` are not advertised.
+
+The host clients see, in order:
+
+1. `publicHost` on that row, when set (the public name).
+2. Otherwise `host`, when it is not a bind-all address.
+3. Otherwise the machine hostname (the usual intranet name).
+
+`0.0.0.0` is never advertised. The node does not invent `localhost`. The scheme follows `ssl.enabled`. The port in the advertised URL is the listen port on that row (REST is `SERVER_PORT`, default **28480**). `publicHost` is a hostname, not a URL, so a TLS gateway on 443 is not implied by the listen port.
+
+Leave `publicHost` unset to advertise the IPC hostname on the LAN. Set it when clients should use a public name. This sketch is not loaded by `./up.sh`; pairing overwrites `endpoints.yaml`:
+
+```yaml
+endpoints:
+  - name: rest
+    enabled: true
+    host: "0.0.0.0"
+    publicHost: asset.example.com
+    port: 28480
+    ssl:
+      enabled: false
+  - name: grpc
+    enabled: true
+    host: "0.0.0.0"
+    publicHost: asset.example.com
+    port: 25051
+  - name: websocket
+    enabled: true
+    host: "0.0.0.0"
+    publicHost: asset.example.com
+    port: 28482
+  - name: internal
+    enabled: true
+    host: "0.0.0.0"
+    port: 28481
+```
+
+### Optional: this process as the registry
+
+Not started by `./up.sh`. Use a separate checkout if you run multi-tenant registry mode: `OPERATION_MODE=multi_tenant`, `general.yml` `mode: MultiTenant`, and `regionNode.assetsRegistryId` set. In that file `assetsRegistry.enabled` stays false.
+
+`publicBaseUrl` is the public HTTPS origin clients use (`https://registry.example.com`). It wins over the process REST listen port, which is often plain HTTP behind a TLS gateway. Default port 443 is omitted. Do not put the internal listen port here. `intranetBaseUrls` are extra LAN origins (full `http`/`https` URLs, non-default ports kept, at most 8). Paths are rejected.
 
 ```yaml
 regionNode:
-  assetsRegistryId: <registry-integration-id>
+  assetsRegistryId: CHANGE_ME
+  publicBaseUrl: https://registry.example.com
+  intranetBaseUrls:
+    - https://registry.lan.example:8443
   endpointProbeIntervalSec: 300
   endpoints:
-    - host: 1.west.eu.region.sandbox.assetsnexus.org
+    - host: region.example.com
       port: 443
       tls: true
       mode: rest
 ```
 
-`https://1.west.eu.region.sandbox.assetsnexus.org` is the sandbox seed. Add further origins as more list entries.
-
-The node picks the lowest-latency origin that answers `GET /health`. While that origin stays up, it probes the full list **once every 5 minutes** (`endpointProbeIntervalSec`, default 300). Heartbeats (60s) go only to the winner and do not fan out. If the winner fails, it probes immediately and fails over. A URL that appears only inside a health response is used when its certificate chains to `caCert` (`../certs/region-ca.crt` from the pairing bundle). Health JSON cannot send the node to an arbitrary host.
+Do not set `assetsRegistryId` on the solo IPC this example starts.
 
 ## After pairing: blueprint sync from the registry
 
@@ -224,7 +306,7 @@ Grafana, Prometheus, node-exporter, and Loki are **development / lab aids** so y
 
 When `observe` is enabled, `prepare.sh` provisions:
 
-- **ANX asset-node runtime** — gauges from `http://anx-assets-node:8081/metrics`
+- **ANX asset-node runtime** — gauges from `http://anx-assets-node:28481/metrics` (`INTERNAL_PORT`)
 - **ANX VictoriaMetrics / scrape health** — `up` for VM, node, node-exporter
 
 UI: `http://<ipc>:${GRAFANA_PORT:-3001}` (admin password from `.env` after `prepare.sh`).
@@ -279,7 +361,7 @@ Host camera/mic for `live_interface` labs: copy `docker-compose.override.inferen
 
 Enable profile `oem` for **Mosquitto** and **Node-RED** when you want prototype or site business logic next to the asset (flows calling REST/gRPC/WebSocket). Both are optional consumers — the asset node runs without them. You can also point a custom OEM app at `SERVER_PORT` / `GRPC_PORT` / `WEBSOCKET_PORT` without Node-RED.
 
-Profile `oem-io` starts Mosquitto and a separate Node-RED service (`nodered-io`, host port 1881) with `flows/port-io.json`. The flow subscribes to `anx/<assetId>/port/<portId>/{active,error}` and publishes `relay_state` plus green and red LED topics. The broker is TLS on `mqtt:8883`. Set the `ipc-mqtt` node user to `anx` and the password from `prepare.sh` in the Node-RED editor — the flow file does not store credentials. The CA is mounted at `/certs/ca.crt`. Unit 10 of the Modbus slave reads `data/protocol_mappings/pm-anx-port-io-v1.json`.
+Profile `oem-io` starts Mosquitto and a separate Node-RED service (`nodered-io`, host port `NODERED_IO_PORT`, default **31881**; the container still listens on 1880) with `flows/port-io.json`. The flow subscribes to `anx/<assetId>/port/<portId>/{active,error}` and publishes `relay_state` plus green and red LED topics. The broker is TLS on `mqtt:8883`. Set the `ipc-mqtt` node user to `anx` and the password from `prepare.sh` in the Node-RED editor — the flow file does not store credentials. The CA is mounted at `/certs/ca.crt`. Unit 10 of the Modbus slave reads `data/protocol_mappings/pm-anx-port-io-v1.json`.
 
 ## Acceptance runbook (init paths)
 
@@ -298,7 +380,7 @@ On each IPC: portal shows online. With `observe` (dev only): Grafana shows node 
 
 | IPC | Blueprint | Control | Pass |
 |-----|-----------|---------|------|
-| Robot A | `1773445812320-wer87qrc1` | Node creates a uinput Xbox pad; Python reads it via evdev; telemetry returns on MQTT | `evtest` shows the virtual pad; health dashboard shows `robot.*` metrics; Flask `/video_feed` plays |
+| Robot A | uinput Xbox preset | Node creates a uinput Xbox pad; Python reads it via evdev; telemetry returns on MQTT | `evtest` shows the virtual pad; health dashboard shows `robot.*` metrics; Flask `/video_feed` plays |
 | Robot B | RaspTank MQTT (`rasptank-mqtt`) | No `/dev/uinput`. Controller state and commands go over MQTT | Same metrics and camera without a gamepad device |
 | Fallback | Either with `ANX_CONTROL_SOURCE=auto` | Unplug USB | Service logs switch to MQTT within 5s and drive still stops on deadman |
 
@@ -314,8 +396,9 @@ Physical phone/USB stick may not be available in CI — confirm with node logs (
 | BLE never appears | No `hci0`, or host `bluetoothd` down, or D-Bus not mounted |
 | USB ignored | Stick not under `ANX_USB_ASSET_INIT_ROOT`; folder not named `anx-asset-init-*` |
 | Pairing redeem 401/409 | Token expired (default 2h / max 48h), already used, or wrong Authorization value |
-| Pairing redeem HTTP fail | Wrong region URL — retry with another alternative URL from the portal list (one attempt per URL) |
+| Pairing redeem HTTP fail | Registry public HTTPS origin failed — retry another origin from the portal list (one attempt per URL). Do not substitute a region host or the registry listen port |
 | Grafana empty | Profile `observe` off, or scrape still pointing at `:9090` — regenerate ZIP / re-run `prepare.sh` |
+| MQTT `not authorised` / `Connection Refused: not authorised` | `data/mqtt/passwd` is stale (password changed, or an old checkout). Re-run `./prepare.sh` to regenerate it from `MQTT_PASSWORD` in `.env`, then `docker compose up -d mqtt`. A fresh `git pull` alone does not rewrite the gitignored passwd |
 
 ## Files
 

@@ -371,6 +371,43 @@ if has_profile oem || has_profile oem-io; then
   set_env_if_empty MQTT_TLS_PORT "28883"
 fi
 
+# ── Privileged OS bridge (anx-bridge-os) ────────────────────────────────────
+# Included by default. It runs on the host network and the unprivileged node
+# reaches it over TCP with a shared token. Disable with ANX_BRIDGE_OS_DISABLED=1
+# (see README). The bridge config is dev-mode (no mTLS) but token-authenticated;
+# production hardening (unix socket + mTLS + whitelist) is in the bridge README.
+if [[ "${ANX_BRIDGE_OS_DISABLED:-0}" != "1" ]]; then
+  mkdir -p data/bridge volumes/bridge
+  set_env_if_empty ANX_BRIDGE_OS_LOCAL_TOKEN "$(gen_secret)"
+  # shellcheck disable=SC1091
+  source .env
+  if [[ ! -f data/bridge/local-token ]]; then
+    printf '%s\n' "${ANX_BRIDGE_OS_LOCAL_TOKEN}" > data/bridge/local-token
+    chmod 600 data/bridge/local-token
+    echo "  wrote data/bridge/local-token"
+  fi
+  if [[ ! -f data/bridge/bridge.json ]]; then
+    cat > data/bridge/bridge.json <<EOF
+{
+  "instanceId": "bridge-primary",
+  "assetId": "${ANX_ASSET_ID:-asset-local}",
+  "kind": "anx-bridge-os",
+  "scope": "host",
+  "devMode": true,
+  "bind": { "tcp": "0.0.0.0:3060" },
+  "tokenFile": "/etc/anx-bridge-os/local-token",
+  "stateDir": "/var/lib/anx-bridge-os",
+  "nodeUrl": "http://host.docker.internal:28480",
+  "metricsPushUrl": "http://host.docker.internal:28480/metrics/push",
+  "metricsIntervalSec": 15
+}
+EOF
+    echo "  wrote data/bridge/bridge.json (dev mode, token-authenticated)"
+  fi
+  set_env_if_empty ANX_BRIDGE_OS_URL "http://host.docker.internal:3060"
+  set_env_if_empty ANX_BRIDGE_OS_CAPABILITIES "bridge_network,bridge_os_system"
+fi
+
 REG_DB=false
 has_profile registry-db && REG_DB=true
 
