@@ -121,6 +121,9 @@ if [[ -f data/config/hardware-io.json ]]; then
   if ./generate-device-override.sh data/config/hardware-io.json docker-compose.devices.yml >/dev/null 2>&1; then
     append_compose_file docker-compose.devices.yml
   fi
+else
+  echo "WARN: data/config/hardware-io.json not found — cameras/i2c/spi/gpiochip are not mounted." >&2
+  echo "      Start the node once so it syncs hardware_io, then re-run ./up.sh." >&2
 fi
 
 require_docker

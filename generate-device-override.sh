@@ -40,9 +40,20 @@ for req in reqs:
         if node:
             devices.append(f"{node}:{node}")
     elif kind == "camera":
-        # CSI/libcamera (rpicam-vid): ISP video nodes, media controller, dma-heap
-        # and the `video` group. Mount only the nodes that exist on this host.
-        for dev in ("/dev/video0", "/dev/video1", "/dev/video2", "/dev/media0", "/dev/dma_heap"):
+        # CSI/libcamera (rpicam-vid): every ISP video node, media controller,
+        # dma-heap and the DRM render nodes (Pi 5 ISP uses /dev/dri), plus the
+        # `video` group. Mount only the nodes that exist on this host.
+        import glob
+        nodes = []
+        for pattern in (
+            "/dev/video*",
+            "/dev/media*",
+            "/dev/dma_heap/*",
+            "/dev/dri/card*",
+            "/dev/dri/render*",
+        ):
+            nodes.extend(sorted(glob.glob(pattern)))
+        for dev in nodes:
             if os.path.exists(dev):
                 devices.append(f"{dev}:{dev}")
         groups.append("video")
