@@ -200,6 +200,34 @@ Pairing writes `data/config/region-registration.yaml`. Day to day you do not typ
 
 The node picks the lowest-latency origin that answers `GET /health`. While that origin stays up, it probes the full list **once every 5 minutes** (`endpointProbeIntervalSec`, default 300). Heartbeats (60s) go only to the winner and do not fan out. If the winner fails, it probes immediately and fails over. A URL that appears only inside a health response is used when its certificate chains to `caCert` (`../certs/region-ca.crt` from the pairing bundle). Health JSON cannot send the node to an arbitrary host.
 
+### Point an edge at a local registry and region
+
+A normal pair points the node at the registry and region that issued the pairing bundle. To make a box use a **local** registry and region (for example a dev stack on the LAN) while still falling back to the paired origins when they are offline, edit the two endpoint lists in `data/config/region-registration.yaml` after import:
+
+```yaml
+assetsRegistry:
+  endpoints:
+    - host: registry.lan.example
+      port: 8443
+      tls: true
+      mode: rest
+    # ... paired origins stay below as fallback ...
+
+regionNode:
+  endpoints:
+    - host: region.lan.example
+      port: 3005
+      tls: true
+      mode: rest
+    # ... paired origins stay below as fallback ...
+```
+
+Keep the asset's own `assetId`, `registrationCode`, and `assetToken` — only add origins. Use the LAN hostname or IP the edge can actually reach; `ignoreSslErrors: true` (already set by pairing) accepts a self-signed local certificate. The file is read at startup, so restart the node after editing (`docker compose restart anx-assets-node`).
+
+The endpoint picker then probes each REST origin's `GET /health`, uses the lowest-latency one, re-sweeps every `endpointProbeIntervalSec` (default 300s), and fails over immediately if the winner drops. So the local origins are used while they answer, and the paired origins take over when they do not.
+
+The credentials must be valid for the registry/region you point at. If the local registry does not know this `assetId`, re-pair instead of editing the file.
+
 ### What this solo node advertises
 
 Register and heartbeat send `endpointUrls` for enabled `rest`, `grpc`, and `websocket` rows in `data/config/endpoints.yaml`. The portal ZIP, USB init, and pairing write that file. When it is absent, the node synthesizes the same names from `general.yml` listen ports. `internal`, `prometheus`, and `bluetooth` are not advertised.
