@@ -35,8 +35,14 @@ services:
       - LOCAL_DATA_PATH=/app/local_data
       - VICTORIAMETRICS_URL=${VICTORIAMETRICS_URL:-http://victoriametrics:8428}
       - ANX_USB_ASSET_INIT_ROOT=/media/usb
-      - MQTT_BROKER=${MQTT_BROKER:-mqtts://127.0.0.1:28883}
+      # The node runs in a bridge-network container, so 127.0.0.1 is the
+      # container's own loopback (no broker listens there). Reach the compose
+      # `mqtt` service by its service DNS name; its cert carries DNS:mqtt.
+      - MQTT_BROKER=${MQTT_BROKER:-mqtts://mqtt:8883}
       - MQTT_CA_FILE=${MQTT_CA_FILE:-/app/local_data/mqtt/certs/ca.crt}
+      # Verify the broker cert against DNS:mqtt, not the TCP host (needed when
+      # MQTT_BROKER points at an IP, e.g. host.docker.internal or a LAN address).
+      - MQTT_TLS_SERVER_NAME=${MQTT_TLS_SERVER_NAME:-mqtt}
       - ANX_EDGE_INFERENCE_URL=${ANX_EDGE_INFERENCE_URL:-http://anx-inference:3055}
       - ANX_EDGE_LOCAL_TOKEN_FILE=${ANX_EDGE_LOCAL_TOKEN_FILE:-/app/local_data/edge/local-trust.token}
       # Privileged OS bridge (network contracts, Wi-Fi/BT, host actions).

@@ -427,6 +427,7 @@ Physical phone/USB stick may not be available in CI — confirm with node logs (
 | Pairing redeem HTTP fail | Registry public HTTPS origin failed — retry another origin from the portal list (one attempt per URL). Do not substitute a region host or the registry listen port |
 | Grafana empty | Profile `observe` off, or scrape still pointing at `:9090` — regenerate ZIP / re-run `prepare.sh` |
 | MQTT `not authorised` / `Connection Refused: not authorised` | `data/mqtt/passwd` is stale (password changed, or an old checkout). Re-run `./prepare.sh` to regenerate it from `MQTT_PASSWORD` in `.env`, then `docker compose up -d mqtt`. A fresh `git pull` alone does not rewrite the gitignored passwd |
+| `mqtt ingest event loop error … Connection refused (os error 111)` every ~2s | `MQTT_BROKER` points at `127.0.0.1`/`localhost`. The node runs in a bridge-network container, so that is the *container's* loopback, not the host. `prepare.sh` migrates a stale loopback value to `mqtts://mqtt:8883` (the compose service DNS); re-run `./up.sh` so the node container is recreated with the new env. If you set `MQTT_BROKER` to an IP, also set `MQTT_TLS_SERVER_NAME=mqtt` so the broker cert (SAN `DNS:mqtt`) verifies |
 
 ## Files
 

@@ -370,9 +370,20 @@ if has_profile oem || has_profile oem-io; then
     echo "  kept existing data/mqtt/certs"
   fi
 
-  set_env_if_empty MQTT_BROKER "mqtts://127.0.0.1:28883"
+  set_env_if_empty MQTT_BROKER "mqtts://mqtt:8883"
   set_env_if_empty MQTT_CA_FILE "/app/local_data/mqtt/certs/ca.crt"
+  set_env_if_empty MQTT_TLS_SERVER_NAME "mqtt"
   set_env_if_empty MQTT_TLS_PORT "28883"
+
+  # Migrate a stale loopback broker URL. The node runs in a bridge-network
+  # container, so 127.0.0.1/localhost is the container's own loopback where no
+  # broker listens (symptom: `mqtt ingest ... Connection refused`). The compose
+  # `mqtt` service is reachable by its service DNS name from the node container.
+  cur_broker=$(grep -E '^MQTT_BROKER=' .env 2>/dev/null | head -1 | cut -d= -f2-)
+  if [[ "$cur_broker" =~ ^mqtts?://(127\.0\.0\.1|localhost|\[::1\])(:|$) ]]; then
+    set_env_in_file .env MQTT_BROKER "mqtts://mqtt:8883"
+    echo "  migrated MQTT_BROKER loopback -> mqtts://mqtt:8883 (container cannot reach host loopback)"
+  fi
 fi
 
 # ── Privileged OS bridge (anx-bridge-os) ────────────────────────────────────
