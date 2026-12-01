@@ -379,7 +379,7 @@ if has_profile oem || has_profile oem-io; then
   # container, so 127.0.0.1/localhost is the container's own loopback where no
   # broker listens (symptom: `mqtt ingest ... Connection refused`). The compose
   # `mqtt` service is reachable by its service DNS name from the node container.
-  cur_broker=$(grep -E '^MQTT_BROKER=' .env 2>/dev/null | head -1 | cut -d= -f2-)
+  cur_broker=$(grep -E '^MQTT_BROKER=' .env 2>/dev/null | head -1 | cut -d= -f2- || true)
   if [[ "$cur_broker" =~ ^mqtts?://(127\.0\.0\.1|localhost|\[::1\])(:|$) ]]; then
     set_env_in_file .env MQTT_BROKER "mqtts://mqtt:8883"
     echo "  migrated MQTT_BROKER loopback -> mqtts://mqtt:8883 (container cannot reach host loopback)"
