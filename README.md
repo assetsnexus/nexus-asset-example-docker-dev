@@ -465,6 +465,31 @@ labels to `/dev/gpiochipN` (host-specific), so it must run on the Pi. Sidecar
 blueprints (`rasptank-local`) need no device binds here — the sidecar mounts
 its own GPIO/I2C/camera.
 
+#### Cameras (generic, no root)
+
+A `kind: camera` requirement (or `kind: video` with **no** explicit `device`)
+mounts the whole libcamera stack, whatever the board:
+
+- `/dev/video*`, `/dev/media*`, `/dev/v4l-subdev*` (sensor subdevices),
+  `/dev/dri/card*`, `/dev/dri/render*`, `/dev/i2c-*` (sensor probe bus);
+- `/dev/dma_heap` as a **directory bind mount** plus a `device_cgroup_rules`
+  entry for its char major (bind-mounting alone is visible but cgroup-denied);
+- `group_add: video`.
+
+A `kind: video` requirement **with** an explicit `device: /dev/videoN` mounts
+just that node (e.g. a USB camera) plus the `video` group. Nothing is hardcoded
+to a camera model, and the container stays non-privileged — it only needs the
+mounted nodes and their cgroup entries.
+
+Two ways to populate the requirement:
+
+1. **Blueprint-driven (default)** — the blueprint's `hardware_io` names the
+   camera; `up.sh` runs the generator and the compose override binds it. Works
+   on any board.
+2. **OS-bridge detection (optional)** — `anx-bridge-os` can enumerate cameras
+   so the blueprint/compose can bind what exists. The node still opens the
+   device **directly** (not proxied through the bridge).
+
 Non-root device access (gpiochip / i2c / spi / serial / video) stays on
 `anx-assets-node`; root-only operations (network contracts, BT pairing) go
 through the privileged `anx-bridge-os`.
