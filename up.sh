@@ -155,7 +155,10 @@ check_stack() {
 
 echo "==> Starting stack"
 # The Pi keeps a local copy of the tag. Compose will not replace it unless we pull.
+# Pull the inference image (mandatory) and the bridge image (best-effort, so a
+# setup that removed the anx-bridge-os service still starts).
 "$DOCKER" compose pull anx-inference
+"$DOCKER" compose pull anx-bridge-os || echo "  WARN: could not pull anx-bridge-os; using the local image if present" >&2
 # prepare.sh regenerates data/mqtt/passwd and the broker's .env password on every
 # run. A broker that started before the passwd existed — or with an older
 # MQTT_PASSWORD — only reads the file at startup and stays unhealthy forever.
