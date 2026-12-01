@@ -154,11 +154,14 @@ check_stack() {
 }
 
 echo "==> Starting stack"
-# The Pi keeps a local copy of the tag. Compose will not replace it unless we pull.
-# Pull the inference image (mandatory) and the bridge image (best-effort, so a
-# setup that removed the anx-bridge-os service still starts).
-"$DOCKER" compose pull anx-inference
-"$DOCKER" compose pull anx-bridge-os || echo "  WARN: could not pull anx-bridge-os; using the local image if present" >&2
+# Pull every image in the active profiles (node, inference, bridge, mqtt, ...).
+# Pulling only named services left the node image stale on the Pi. `--ignore-buildable`
+# skips any locally-built service; `--ignore-pull-failures` keeps the stack startable
+# when one image is temporarily unavailable (a stale local copy is used instead), but
+# compose reports each failure. `up -d --wait` below still fails if a required image
+# is missing entirely.
+"$DOCKER" compose pull --ignore-buildable --ignore-pull-failures \
+  || echo "  WARN: image pull reported failures; using local copies where present" >&2
 # prepare.sh regenerates data/mqtt/passwd and the broker's .env password on every
 # run. A broker that started before the passwd existed — or with an older
 # MQTT_PASSWORD — only reads the file at startup and stays unhealthy forever.
