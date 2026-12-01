@@ -156,6 +156,15 @@ check_stack() {
 echo "==> Starting stack"
 # The Pi keeps a local copy of the tag. Compose will not replace it unless we pull.
 "$DOCKER" compose pull anx-inference
+# prepare.sh regenerates data/mqtt/passwd and the broker's .env password on every
+# run. A broker that started before the passwd existed — or with an older
+# MQTT_PASSWORD — only reads the file at startup and stays unhealthy forever.
+# Recreate it when it is not healthy so it picks up the current passwd/certs.
+mqtt_status="$("$DOCKER" compose ps mqtt --format '{{.Status}}' 2>/dev/null || true)"
+if [[ -n "$mqtt_status" && "$mqtt_status" != *"(healthy)"* ]]; then
+  echo "  recreating mqtt (status: ${mqtt_status})"
+  "$DOCKER" compose up -d --force-recreate --no-deps mqtt >/dev/null 2>&1 || true
+fi
 if ! "$DOCKER" compose up -d --wait --wait-timeout 180; then
   echo "Compose did not reach a running stack." >&2
   "$DOCKER" compose ps -a >&2 || true
