@@ -92,7 +92,10 @@ services:
     environment:
       - ANX_BRIDGE_OS_LOCAL_TOKEN=${ANX_BRIDGE_OS_LOCAL_TOKEN:-}
       - ANX_BRIDGE_OS_BIND=${ANX_BRIDGE_OS_BIND:-0.0.0.0:3060}
-      - ANX_ENVIRONMENT=${ANX_ENVIRONMENT:-sandbox}
+      # The IPC example ships a dev-mode bridge config (token-authenticated, no
+      # mTLS). Keep the bridge's environment independent of the stack's
+      # ANX_ENVIRONMENT, otherwise a production asset env refuses dev mode.
+      - ANX_ENVIRONMENT=${ANX_BRIDGE_OS_ENVIRONMENT:-sandbox}
     volumes:
       - ./data/bridge:/etc/anx-bridge-os:ro
       - ./volumes/bridge:/var/lib/anx-bridge-os

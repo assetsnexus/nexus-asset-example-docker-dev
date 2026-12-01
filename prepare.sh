@@ -379,6 +379,10 @@ fi
 if [[ "${ANX_BRIDGE_OS_DISABLED:-0}" != "1" ]]; then
   mkdir -p data/bridge volumes/bridge
   set_env_if_empty ANX_BRIDGE_OS_LOCAL_TOKEN "$(gen_secret)"
+  # The generated bridge.json is dev-mode (token-authenticated, no mTLS). Keep
+  # its environment independent of the stack's ANX_ENVIRONMENT so a production
+  # asset env does not refuse dev mode. Override only with a hardened config.
+  set_env_if_empty ANX_BRIDGE_OS_ENVIRONMENT "sandbox"
   # shellcheck disable=SC1091
   source .env
   if [[ ! -f data/bridge/local-token ]]; then
