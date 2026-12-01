@@ -23,6 +23,7 @@ if isinstance(reqs, dict):
     reqs = reqs.get("deviceRequirements") or []
 devices = ["/dev/rfkill:/dev/rfkill"]
 volumes = []
+groups = []
 for req in reqs:
     if req.get("consumer") not in ("node", "service"):
         continue
@@ -38,6 +39,13 @@ for req in reqs:
         node = match.get("device")
         if node:
             devices.append(f"{node}:{node}")
+    elif kind == "camera":
+        # CSI/libcamera (rpicam-vid): ISP video nodes, media controller, dma-heap
+        # and the `video` group. Mount only the nodes that exist on this host.
+        for dev in ("/dev/video0", "/dev/video1", "/dev/video2", "/dev/media0", "/dev/dma_heap"):
+            if os.path.exists(dev):
+                devices.append(f"{dev}:{dev}")
+        groups.append("video")
     elif kind == "usb-serial":
         volumes.append("/dev/serial/by-id:/dev/serial/by-id:ro")
     elif kind == "gpiochip":
@@ -69,6 +77,10 @@ if volumes:
     lines.append("    volumes:")
     for vol in dict.fromkeys(volumes):
         lines.append(f"      - {vol}")
+if groups:
+    lines.append("    group_add:")
+    for grp in dict.fromkeys(groups):
+        lines.append(f"      - {grp}")
 open(out_path, "w").write("\n".join(lines) + "\n")
 print(out_path)
 PY
