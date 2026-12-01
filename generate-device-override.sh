@@ -24,6 +24,26 @@ if isinstance(reqs, dict):
 devices = ["/dev/rfkill:/dev/rfkill"]
 volumes = []
 groups = []
+
+
+def add_camera_stack():
+    """Mount the CSI/libcamera stack: video/media/DRM nodes + dma_heap + video group.
+
+    libcamera needs /dev/dma_heap to allocate buffers; a devices: entry only
+    creates the leaf, so the directory must be bind-mounted or rpicam-vid fails
+    with "Could not open any dmaHeap device".
+    """
+    import glob
+    dev_root = os.environ.get("DEV_ROOT", "/dev").rstrip("/") or "/dev"
+    for pattern in ("video*", "media*", "dri/card*", "dri/render*"):
+        for host_dev in sorted(glob.glob(os.path.join(dev_root, pattern))):
+            rel = os.path.relpath(host_dev, dev_root)
+            devices.append(f"{host_dev}:/dev/{rel}")
+    if os.path.isdir(os.path.join(dev_root, "dma_heap")):
+        volumes.append(f"{dev_root}/dma_heap:/dev/dma_heap")
+    groups.append("video")
+
+
 for req in reqs:
     if req.get("consumer") not in ("node", "service"):
         continue
@@ -38,24 +58,16 @@ for req in reqs:
     elif kind == "video":
         node = match.get("device")
         if node:
+            # A specific video node (e.g. a USB camera) plus the video group so
+            # the container can open a root:video device.
             devices.append(f"{node}:{node}")
+            groups.append("video")
+        else:
+            # No explicit node = "the camera stack" (CSI/libcamera). Mounting
+            # nothing here is what left the Pi with no /dev/dma_heap.
+            add_camera_stack()
     elif kind == "camera":
-        # CSI/libcamera (rpicam-vid): every ISP video node, media controller and
-        # the DRM render nodes (Pi 5 ISP uses /dev/dri), plus the `video` group.
-        # Mount only the nodes that exist on this host. DEV_ROOT lets tests point
-        # at a fake /dev tree; container paths are always /dev/...
-        import glob
-        dev_root = os.environ.get("DEV_ROOT", "/dev").rstrip("/") or "/dev"
-        for pattern in ("video*", "media*", "dri/card*", "dri/render*"):
-            for host_dev in sorted(glob.glob(os.path.join(dev_root, pattern))):
-                rel = os.path.relpath(host_dev, dev_root)
-                devices.append(f"{host_dev}:/dev/{rel}")
-        # /dev/dma_heap is a DIRECTORY of device nodes. A devices: entry only
-        # creates the leaf, so libcamera cannot enumerate the heaps and fails
-        # with "Could not open any dmaHeap device". Bind-mount the directory.
-        if os.path.isdir(os.path.join(dev_root, "dma_heap")):
-            volumes.append(f"{dev_root}/dma_heap:/dev/dma_heap")
-        groups.append("video")
+        add_camera_stack()
     elif kind == "usb-serial":
         volumes.append("/dev/serial/by-id:/dev/serial/by-id:ro")
     elif kind == "gpiochip":

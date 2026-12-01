@@ -48,3 +48,45 @@ if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi
 echo "generate-device-override camera test: OK"
+
+# Regression: a `kind: video` requirement with NO explicit `device` means "the
+# camera stack" (this is what the Pi's synced hardware_io actually ships). It
+# must mount the same video/media/dri nodes + /dev/dma_heap + video group, not
+# silently mount nothing (which left the Pi with no /dev/dma_heap).
+printf '{"deviceRequirements":[{"id":"csi-camera","kind":"video","consumer":"node","purpose":"CSI camera (libcamera)"}]}' > "$TMP/req-video.json"
+DEV_ROOT="$TMP/dev" "$ROOT/generate-device-override.sh" "$TMP/req-video.json" "$TMP/out-video.yml" >/dev/null
+
+fail=0
+check_video() {
+  if ! grep -qF "$1" "$TMP/out-video.yml"; then
+    echo "FAIL (kind:video): expected '$1' in the override" >&2
+    fail=1
+  fi
+}
+check_video "/dev/video0:/dev/video0"
+check_video "/dev/media0:/dev/media0"
+check_video "/dev/dri/card0:/dev/dri/card0"
+check_video "/dev/dma_heap:/dev/dma_heap"
+check_video "video"
+if [[ "$fail" -ne 0 ]]; then
+  echo "--- generated override (kind:video) ---" >&2
+  cat "$TMP/out-video.yml" >&2
+  exit 1
+fi
+echo "generate-device-override kind:video (no device) test: OK"
+
+# A `kind: video` requirement WITH an explicit device mounts only that node
+# (plus the video group) — e.g. a USB camera at /dev/video2.
+printf '{"deviceRequirements":[{"id":"usb-cam","kind":"video","consumer":"node","match":{"device":"/dev/video2"}}]}' > "$TMP/req-usb.json"
+DEV_ROOT="$TMP/dev" "$ROOT/generate-device-override.sh" "$TMP/req-usb.json" "$TMP/out-usb.yml" >/dev/null
+if ! grep -qF "/dev/video2:/dev/video2" "$TMP/out-usb.yml"; then
+  echo "FAIL (usb video): expected /dev/video2 device" >&2
+  cat "$TMP/out-usb.yml" >&2
+  exit 1
+fi
+if grep -qF "/dev/dma_heap:/dev/dma_heap" "$TMP/out-usb.yml"; then
+  echo "FAIL (usb video): a specific video node must not pull the whole camera stack" >&2
+  cat "$TMP/out-usb.yml" >&2
+  exit 1
+fi
+echo "generate-device-override kind:video (explicit device) test: OK"
