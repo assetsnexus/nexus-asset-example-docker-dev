@@ -409,9 +409,33 @@ Physical phone/USB stick may not be available in CI — confirm with node logs (
 | `docker-compose.override.inference.example.yml` | Optional host camera/mic binds |
 | `prepare.sh` | Secrets, database.yaml, Grafana/Prometheus, `--with-inference` |
 | `import-asset.sh` | Apply portal ZIP without clobbering secrets |
+| `generate-device-override.sh` | Host-side: mount only the devices a blueprint's `deviceRequirements` names (gpiochip/i2c/spi/video/usb-serial) into `anx-assets-node` |
 | `.env.example` | Documented defaults (no secrets) |
 | `.env.inference.example` | Edge sidecar env template |
 | `flows/port-io.json` | Node-RED port-io flow (`oem-io`) |
 | `data/protocol_mappings/` | OEM protocol mapping JSON |
 | `data/` | Bind-mounted `LOCAL_DATA_PATH` (config, certs, edge trust, grafana) |
 | `volumes/` | Bind-mounted persistent data for DBs / Grafana / MQTT / etc. (gitignored content) |
+
+### Device access for native blueprints (`anx-assets-node` runs the hardware)
+
+Blueprints whose edge node talks to hardware directly (`rasptank-native`,
+`freenove-hexapod-native`, `powerstation`) declare `deviceRequirements`
+(gpiochip / i2c / spi / video / usb-serial). The base compose mounts only
+`/dev/rfkill`; generate the rest on the host so the container sees exactly the
+buses the blueprint names:
+
+```sh
+./generate-device-override.sh requirements.json   # writes docker-compose.devices.yml
+docker compose -f docker-compose.yml -f docker-compose.devices.yml up -d
+```
+
+`requirements.json` is the blueprint's `deviceRequirements` (from the portal
+ZIP's blueprint config). The script reads `/sys/class/gpio` to map gpiochip
+labels to `/dev/gpiochipN` (host-specific), so it must run on the Pi. Sidecar
+blueprints (`rasptank-local`) need no device binds here — the sidecar mounts
+its own GPIO/I2C/camera.
+
+Non-root device access (gpiochip / i2c / spi / serial / video) stays on
+`anx-assets-node`; root-only operations (network contracts, BT pairing) go
+through the privileged `anx-bridge-os`.
