@@ -372,6 +372,7 @@ if has_profile oem || has_profile oem-io; then
 
   set_env_if_empty MQTT_BROKER "mqtts://mqtt:8883"
   set_env_if_empty MQTT_CA_FILE "/app/local_data/mqtt/certs/ca.crt"
+  set_env_if_empty MQTT_USERNAME "anx"
   set_env_if_empty MQTT_TLS_SERVER_NAME "mqtt"
   set_env_if_empty MQTT_TLS_PORT "28883"
 

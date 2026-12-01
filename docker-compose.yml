@@ -40,6 +40,11 @@ services:
       # `mqtt` service by its service DNS name; its cert carries DNS:mqtt.
       - MQTT_BROKER=${MQTT_BROKER:-mqtts://mqtt:8883}
       - MQTT_CA_FILE=${MQTT_CA_FILE:-/app/local_data/mqtt/certs/ca.crt}
+      # The broker requires auth (allow_anonymous false, user `anx`). The node only
+      # sets MQTT credentials when BOTH username and password are present, so an
+      # unset MQTT_USERNAME makes it connect anonymously -> `NotAuthorized`.
+      - MQTT_USERNAME=${MQTT_USERNAME:-anx}
+      - MQTT_PASSWORD=${MQTT_PASSWORD:-}
       # Verify the broker cert against DNS:mqtt, not the TCP host (needed when
       # MQTT_BROKER points at an IP, e.g. host.docker.internal or a LAN address).
       - MQTT_TLS_SERVER_NAME=${MQTT_TLS_SERVER_NAME:-mqtt}
