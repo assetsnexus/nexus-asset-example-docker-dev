@@ -22,6 +22,11 @@ services:
     image: ${ANX_ASSETS_NODE_IMAGE:-eu1.dockerreg.sdk.assetsnexus.org/anx.asset.node}:${ANX_ASSETS_NODE_TAG:-latest}
     # Omit platform: so Docker pulls the host architecture (Pi arm64 vs PC amd64).
     container_name: anx-assets-node-ipc
+    # Advertise the host's hostname, not the container id. The node falls back to
+    # hostname::get() for its client-facing endpoints; inside a bridge-network
+    # container that is the container id (e.g. http://c699a1515d79:28480), which
+    # no client can reach. prepare.sh fills ANX_PUBLIC_HOST from the host.
+    hostname: ${ANX_PUBLIC_HOST:-}
     restart: unless-stopped
     env_file:
       - .env

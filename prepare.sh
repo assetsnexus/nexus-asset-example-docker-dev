@@ -133,6 +133,10 @@ set_env_if_empty MONGO_ROOT_PASSWORD "$(gen_secret)"
 set_env_if_empty REDIS_PASSWORD "$(gen_secret)"
 set_env_if_empty GRAFANA_ADMIN_PASSWORD "$(gen_secret)"
 set_env_if_empty MQTT_PASSWORD "$(gen_secret)"
+# The asset node runs in a container; advertise the host's hostname (not the
+# container id) so the portal can reach its endpoints. Empty keeps Docker's
+# default (the container id).
+set_env_if_empty ANX_PUBLIC_HOST "$(hostname 2>/dev/null || true)"
 
 # Keep Grafana GF_* in sync with GRAFANA_* when GF is empty
 # shellcheck disable=SC1091
