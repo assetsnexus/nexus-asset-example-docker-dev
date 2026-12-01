@@ -80,6 +80,17 @@ services:
     depends_on:
       victoriametrics:
         condition: service_started
+      # The node's state store and finance ledger use Redis; starting before it
+      # finishes loading the dataset yields BusyLoadingError and a one-time
+      # `finance handlers register_all failed`. Wait for it to be healthy when
+      # the registry-db profile is active; required:false keeps a bare
+      # `docker compose up` (no registry-db) parseable.
+      redis:
+        condition: service_healthy
+        required: false
+      mongodb:
+        condition: service_healthy
+        required: false
     ports:
       # Host and container listen on the same custom high ports (SERVER_PORT etc.).
       # SERVER_PORT also serves loopback /api/asset-jobs/* (Bearer local trust token).
