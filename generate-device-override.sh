@@ -39,8 +39,12 @@ def add_camera_stack():
     import glob
     import stat as stat_mod
     dev_root = os.environ.get("DEV_ROOT", "/dev").rstrip("/") or "/dev"
-    for pattern in ("video*", "media*", "v4l-subdev*", "dri/card*", "dri/render*"):
+    for pattern in ("video*", "media*", "v4l-subdev*", "dri/card*", "dri/render*", "i2c-*"):
         for host_dev in sorted(glob.glob(os.path.join(dev_root, pattern))):
+            # Skip symlinks (e.g. /dev/i2c-6 -> i2c-10): Docker devices: wants a
+            # real node, and the target is mounted under its own name.
+            if os.path.islink(host_dev):
+                continue
             rel = os.path.relpath(host_dev, dev_root)
             devices.append(f"{host_dev}:/dev/{rel}")
     heap_dir = os.path.join(dev_root, "dma_heap")
