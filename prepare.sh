@@ -123,7 +123,9 @@ if [[ "$WITH_INFERENCE" == true ]]; then
   merge_compose_profile "inference"
   set_env_in_file .env COMPOSE_PROFILES "$COMPOSE_PROFILES"
   echo "  COMPOSE_PROFILES=${COMPOSE_PROFILES}"
-  set_env_in_file .env ANX_EDGE_INFERENCE_URL "http://anx-inference:3055"
+  # The edge pushes anx.edge.* (live status, triggers) to the sidecar's command
+  # surface, which is bound to a dedicated port (not the public APP_PORT).
+  set_env_in_file .env ANX_EDGE_INFERENCE_URL "http://anx-inference:3056"
   set_env_in_file .env ANX_EDGE_LOCAL_TOKEN_FILE "/app/local_data/edge/local-trust.token"
 fi
 
@@ -212,6 +214,19 @@ if [[ "$WITH_INFERENCE" == true ]]; then
   set_inference_env_if_empty ANX_EDGE_LOCAL_TOKEN_FILE "/edge/local-trust.token"
   set_inference_env_if_empty APP_HOST "0.0.0.0"
   set_inference_env_if_empty APP_PORT "${ANX_INFERENCE_PORT:-3055}"
+  # Edge AI command surface. The sidecar runs NODE_ENV=production, so it ignores
+  # .env files and only reads this injected env. Without ANX_COMMAND_ENABLED the
+  # edge's anx.edge.live.status push gets 503 ANX_COMMAND_DISABLED. Production
+  # requires a dedicated (non-zero) command port and a service-token secret.
+  set_inference_env_if_empty ANX_COMMAND_ENABLED "true"
+  set_inference_env_if_empty ANX_COMMAND_HOST "0.0.0.0"
+  set_inference_env_if_empty ANX_COMMAND_PORT "3056"
+  set_inference_env_if_empty ANX_COMMAND_MTLS_MODE "off"
+  set_inference_env_if_empty ANX_SERVICE_TOKEN_SECRET "$(gen_secret)$(gen_secret)"
+  # The node runs in a bridge-network container, so its peer address is the
+  # compose bridge (172.18.0.x), not loopback. Accept RFC1918 peers for the
+  # anx.edge.* command surface (the shared local token is still required).
+  set_inference_env_if_empty ANX_EDGE_LOCAL_TRUST_ALLOW_PRIVATE "true"
   set_env_in_file .env.inference MONGODB_URI "$MONGODB_URI"
   echo "  inference: set MONGODB_URI (from .env Mongo credentials)"
   set_env_in_file .env.inference REDIS_HOST "redis"
