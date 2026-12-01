@@ -58,6 +58,10 @@ def add_camera_stack():
             if stat_mod.S_ISCHR(st.st_mode):
                 cgroup_rules.append(f"c {os.major(st.st_rdev)}:* rwm")
                 break
+    # libcamera enumerates cameras through udev; without /run/udev it reads no
+    # device properties and reports "No cameras available!" (the strace shows
+    # openat("/run/udev/data/c235:*") -> ENOENT).
+    volumes.append("/run/udev:/run/udev:ro")
     groups.append("video")
 
 

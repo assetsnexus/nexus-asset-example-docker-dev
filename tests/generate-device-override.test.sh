@@ -45,6 +45,8 @@ check "/dev/media0:/dev/media0"
 check "/dev/v4l-subdev0:/dev/v4l-subdev0"
 check "/dev/i2c-10:/dev/i2c-10"
 check "/dev/dri/card0:/dev/dri/card0"
+# libcamera enumerates cameras via udev; /run/udev must be mounted.
+check "/run/udev:/run/udev:ro"
 check "/dev/dri/renderD128:/dev/dri/renderD128"
 # /dev/dma_heap must be a bind-mounted directory (volumes:), not a devices: leaf.
 check "/dev/dma_heap:/dev/dma_heap"
