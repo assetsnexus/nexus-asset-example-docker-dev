@@ -72,6 +72,27 @@ set_if_empty() {
   fi
 }
 
+# Append a compose file to COMPOSE_FILE unless it is already listed.
+append_compose_file() {
+  local add="$1"
+  local cur
+  cur="$(grep -E '^COMPOSE_FILE=' .env | head -1 | cut -d= -f2- || true)"
+  case ":${cur}:" in
+    *":${add}:"*) return ;;
+  esac
+  if [[ -z "$cur" ]]; then
+    cur="$add"
+  else
+    cur="${cur}:${add}"
+  fi
+  if grep -qE '^COMPOSE_FILE=' .env; then
+    sed -i "s|^COMPOSE_FILE=.*|COMPOSE_FILE=${cur}|" .env
+  else
+    echo "COMPOSE_FILE=${cur}" >> .env
+  fi
+  echo "  COMPOSE_FILE=${cur}"
+}
+
 # Host publishes only. Containers still listen on 8428 and 1880.
 # 8428 and 1880 are often already taken on a robot.
 if grep -qE '^VICTORIAMETRICS_PORT=8428$' .env; then
@@ -91,6 +112,16 @@ set_if_empty SINGLE_ASSET_MODE true
 set_if_empty SINGLE_ASSET_DIR asset-local
 set_if_empty OPERATION_MODE single_asset
 set_if_empty COMPOSE_FILE "docker-compose.yml:docker-compose.inference.yml"
+
+# Mount only the devices the blueprint named (cameras, i2c, spi, gpiochip). The
+# node writes the synced hardware_io config to data/config/hardware-io.json;
+# generate the compose override from it when present so cameras are not left
+# unmounted (which makes them open "Live" but deliver no frames).
+if [[ -f data/config/hardware-io.json ]]; then
+  if ./generate-device-override.sh data/config/hardware-io.json docker-compose.devices.yml >/dev/null 2>&1; then
+    append_compose_file docker-compose.devices.yml
+  fi
+fi
 
 require_docker
 ./prepare.sh
