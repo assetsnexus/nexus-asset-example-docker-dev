@@ -39,7 +39,7 @@ def add_camera_stack():
     import glob
     import stat as stat_mod
     dev_root = os.environ.get("DEV_ROOT", "/dev").rstrip("/") or "/dev"
-    for pattern in ("video*", "media*", "dri/card*", "dri/render*"):
+    for pattern in ("video*", "media*", "v4l-subdev*", "dri/card*", "dri/render*"):
         for host_dev in sorted(glob.glob(os.path.join(dev_root, pattern))):
             rel = os.path.relpath(host_dev, dev_root)
             devices.append(f"{host_dev}:/dev/{rel}")

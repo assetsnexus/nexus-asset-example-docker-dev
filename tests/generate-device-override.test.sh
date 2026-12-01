@@ -13,6 +13,7 @@ mkdir -p "$TMP/dev/dma_heap" "$TMP/dev/dri"
 : > "$TMP/dev/video0"
 : > "$TMP/dev/video1"
 : > "$TMP/dev/media0"
+: > "$TMP/dev/v4l-subdev0"
 : > "$TMP/dev/dri/card0"
 : > "$TMP/dev/dri/renderD128"
 # dma_heap/system must be a char device so the generator emits a
@@ -39,6 +40,7 @@ check() {
 check "/dev/video0:/dev/video0"
 check "/dev/video1:/dev/video1"
 check "/dev/media0:/dev/media0"
+check "/dev/v4l-subdev0:/dev/v4l-subdev0"
 check "/dev/dri/card0:/dev/dri/card0"
 check "/dev/dri/renderD128:/dev/dri/renderD128"
 # /dev/dma_heap must be a bind-mounted directory (volumes:), not a devices: leaf.
