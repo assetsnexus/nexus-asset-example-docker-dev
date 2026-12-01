@@ -40,22 +40,19 @@ for req in reqs:
         if node:
             devices.append(f"{node}:{node}")
     elif kind == "camera":
-        # CSI/libcamera (rpicam-vid): every ISP video node, media controller,
-        # dma-heap and the DRM render nodes (Pi 5 ISP uses /dev/dri), plus the
-        # `video` group. Mount only the nodes that exist on this host.
+        # CSI/libcamera (rpicam-vid): every ISP video node, media controller and
+        # the DRM render nodes (Pi 5 ISP uses /dev/dri), plus the `video` group.
+        # Mount only the nodes that exist on this host.
         import glob
-        nodes = []
-        for pattern in (
-            "/dev/video*",
-            "/dev/media*",
-            "/dev/dma_heap/*",
-            "/dev/dri/card*",
-            "/dev/dri/render*",
-        ):
-            nodes.extend(sorted(glob.glob(pattern)))
-        for dev in nodes:
-            if os.path.exists(dev):
-                devices.append(f"{dev}:{dev}")
+        for pattern in ("/dev/video*", "/dev/media*", "/dev/dri/card*", "/dev/dri/render*"):
+            for dev in sorted(glob.glob(pattern)):
+                if os.path.exists(dev):
+                    devices.append(f"{dev}:{dev}")
+        # /dev/dma_heap is a DIRECTORY of device nodes. A devices: entry only
+        # creates the leaf, so libcamera cannot enumerate the heaps and fails
+        # with "Could not open any dmaHeap device". Bind-mount the directory.
+        if os.path.isdir("/dev/dma_heap"):
+            volumes.append("/dev/dma_heap:/dev/dma_heap")
         groups.append("video")
     elif kind == "usb-serial":
         volumes.append("/dev/serial/by-id:/dev/serial/by-id:ro")
