@@ -24,6 +24,7 @@ if isinstance(reqs, dict):
 devices = ["/dev/rfkill:/dev/rfkill"]
 volumes = []
 groups = []
+cgroup_rules = []
 
 
 def add_camera_stack():
@@ -31,16 +32,28 @@ def add_camera_stack():
 
     libcamera needs /dev/dma_heap to allocate buffers; a devices: entry only
     creates the leaf, so the directory must be bind-mounted or rpicam-vid fails
-    with "Could not open any dmaHeap device".
+    with "Could not open any dmaHeap device". Bind-mounting the directory makes
+    the nodes visible, but Docker's device cgroup still denies open() unless the
+    heap's char major is allowed — so emit a device_cgroup_rules entry too.
     """
     import glob
+    import stat as stat_mod
     dev_root = os.environ.get("DEV_ROOT", "/dev").rstrip("/") or "/dev"
     for pattern in ("video*", "media*", "dri/card*", "dri/render*"):
         for host_dev in sorted(glob.glob(os.path.join(dev_root, pattern))):
             rel = os.path.relpath(host_dev, dev_root)
             devices.append(f"{host_dev}:/dev/{rel}")
-    if os.path.isdir(os.path.join(dev_root, "dma_heap")):
-        volumes.append(f"{dev_root}/dma_heap:/dev/dma_heap")
+    heap_dir = os.path.join(dev_root, "dma_heap")
+    if os.path.isdir(heap_dir):
+        volumes.append(f"{heap_dir}:/dev/dma_heap")
+        for heap in sorted(glob.glob(os.path.join(heap_dir, "*"))):
+            try:
+                st = os.stat(heap)
+            except OSError:
+                continue
+            if stat_mod.S_ISCHR(st.st_mode):
+                cgroup_rules.append(f"c {os.major(st.st_rdev)}:* rwm")
+                break
     groups.append("video")
 
 
@@ -103,6 +116,10 @@ if groups:
     lines.append("    group_add:")
     for grp in dict.fromkeys(groups):
         lines.append(f"      - {grp}")
+if cgroup_rules:
+    lines.append("    device_cgroup_rules:")
+    for rule in dict.fromkeys(cgroup_rules):
+        lines.append(f"      - '{rule}'")
 open(out_path, "w").write("\n".join(lines) + "\n")
 print(out_path)
 PY

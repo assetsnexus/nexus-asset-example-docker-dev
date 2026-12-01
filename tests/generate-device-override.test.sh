@@ -13,9 +13,17 @@ mkdir -p "$TMP/dev/dma_heap" "$TMP/dev/dri"
 : > "$TMP/dev/video0"
 : > "$TMP/dev/video1"
 : > "$TMP/dev/media0"
-: > "$TMP/dev/dma_heap/system"
 : > "$TMP/dev/dri/card0"
 : > "$TMP/dev/dri/renderD128"
+# dma_heap/system must be a char device so the generator emits a
+# device_cgroup_rules entry. mknod needs root; fall back to a regular file and
+# skip the cgroup assertion when we cannot create one.
+HAVE_CHAR_HEAP=0
+if mknod "$TMP/dev/dma_heap/system" c 252 0 2>/dev/null; then
+  HAVE_CHAR_HEAP=1
+else
+  : > "$TMP/dev/dma_heap/system"
+fi
 
 printf '{"deviceRequirements":[{"id":"csi-camera","kind":"camera","consumer":"node"}]}' > "$TMP/req.json"
 
@@ -40,6 +48,19 @@ check "video"
 if grep -qE '^\s+- /dev/dma_heap/system:/dev/dma_heap/system$' "$TMP/out.yml"; then
   echo "FAIL: /dev/dma_heap/system must not be a devices: entry (directory bind mount instead)" >&2
   fail=1
+fi
+
+# The bind-mounted heap directory is visible but Docker's device cgroup still
+# denies open() unless the heap char major is allowed.
+if [[ "$HAVE_CHAR_HEAP" -eq 1 ]]; then
+  if ! grep -qF "device_cgroup_rules:" "$TMP/out.yml"; then
+    echo "FAIL: expected device_cgroup_rules for /dev/dma_heap" >&2
+    fail=1
+  fi
+  if ! grep -qF "c 252:* rwm" "$TMP/out.yml"; then
+    echo "FAIL: expected 'c 252:* rwm' cgroup rule" >&2
+    fail=1
+  fi
 fi
 
 if [[ "$fail" -ne 0 ]]; then
