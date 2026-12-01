@@ -99,7 +99,10 @@ services:
       - /run/dbus:/run/dbus:rw
       - /var/run/dbus:/var/run/dbus:rw
       - /sys/class/net:/sys/class/net:ro
-      - /proc/net:/proc/net:ro
+      # Do NOT bind-mount /proc/net here. Modern runc rejects a mount inside
+      # /proc ("check proc-safety of /proc/net mount"). The bridge runs with
+      # network_mode: host, so /proc/net inside the container already reflects
+      # the host network namespace (interfaces, routes, sockets).
     cap_add:
       - NET_ADMIN
       - NET_RAW
