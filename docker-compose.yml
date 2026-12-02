@@ -27,7 +27,11 @@ services:
     # container that is the container id (e.g. http://c699a1515d79:28480), which
     # no client can reach. prepare.sh fills ANX_PUBLIC_HOST from the host.
     hostname: ${ANX_PUBLIC_HOST:-}
-    restart: unless-stopped
+    # `always` (not `unless-stopped`): the asset node must come back after an OS
+    # restart even if it was stopped before the reboot. Stop it for maintenance
+    # with `docker compose down` (removes the container) or
+    # `docker update --restart=no anx-assets-node-ipc`.
+    restart: always
     env_file:
       - .env
     environment:
