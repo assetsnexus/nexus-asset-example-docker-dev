@@ -156,7 +156,7 @@ services:
     logging: *default-logging
     image: victoriametrics/victoria-metrics:latest
     container_name: anx-ipc-victoriametrics
-    restart: unless-stopped
+    restart: always
     command:
       - -storageDataPath=/victoria-metrics-data
       - -httpListenAddr=:8428
@@ -201,7 +201,7 @@ services:
     profiles: ["registry-db"]
     image: mongo:7
     container_name: anx-ipc-mongodb
-    restart: unless-stopped
+    restart: always
     env_file:
       - .env
     environment:
@@ -229,7 +229,7 @@ services:
     profiles: ["registry-db", "state"]
     image: redis:7-alpine
     container_name: anx-ipc-redis
-    restart: unless-stopped
+    restart: always
     env_file:
       - .env
     command:
@@ -315,7 +315,7 @@ services:
     profiles: ["oem", "oem-io"]
     image: eclipse-mosquitto:latest
     container_name: anx-ipc-mqtt
-    restart: unless-stopped
+    restart: always
     ports:
       - "${MQTT_TLS_PORT:-28883}:8883"
     # passwd is read-write so this start can chown it to the mosquitto user.
