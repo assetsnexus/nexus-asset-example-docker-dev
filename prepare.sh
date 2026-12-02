@@ -139,6 +139,11 @@ set_env_if_empty MQTT_PASSWORD "$(gen_secret)"
 # container id) so the portal can reach its endpoints. Empty keeps Docker's
 # default (the container id).
 set_env_if_empty ANX_PUBLIC_HOST "$(hostname 2>/dev/null || true)"
+# A container gets new virtual NIC MACs (and a container-id hostname) on every
+# recreate. Treating that churn as identity would re-issue the TLS leaf each
+# start and force browsers to re-accept it. Bare metal / production keeps the
+# default (true) — the identity binding is a compliance requirement (e.g. BSI C5).
+set_env_if_empty ANX_PKI_REENROLL_ON_IDENTITY_CHANGE "false"
 
 # Keep Grafana GF_* in sync with GRAFANA_* when GF is empty
 # shellcheck disable=SC1091
