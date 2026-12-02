@@ -48,6 +48,11 @@ services:
       # Verify the broker cert against DNS:mqtt, not the TCP host (needed when
       # MQTT_BROKER points at an IP, e.g. host.docker.internal or a LAN address).
       - MQTT_TLS_SERVER_NAME=${MQTT_TLS_SERVER_NAME:-mqtt}
+      # Optional override for the OEM control/telemetry topic prefix. Leave empty
+      # to use the blueprint's MQTT bus `topicPrefix` (projected into the edge
+      # config); set it only when the OEM sidecar uses a prefix the blueprint
+      # does not declare. Heartbeat/status follow the same prefix.
+      - ANX_TOPIC_PREFIX=${ANX_TOPIC_PREFIX:-}
       - ANX_EDGE_INFERENCE_URL=${ANX_EDGE_INFERENCE_URL:-http://anx-inference:3056}
       - ANX_EDGE_LOCAL_TOKEN_FILE=${ANX_EDGE_LOCAL_TOKEN_FILE:-/app/local_data/edge/local-trust.token}
       # Privileged OS bridge (network contracts, Wi-Fi/BT, host actions).
