@@ -320,6 +320,12 @@ services:
     image: eclipse-mosquitto:latest
     container_name: anx-ipc-mqtt
     restart: always
+    # The healthcheck authenticates as `anx`; without MQTT_PASSWORD in the
+    # container env it sends an empty password and every probe logs
+    # "not authorised" → the broker stays unhealthy and up.sh recreates it in a
+    # loop. Pass the same value prepare.sh wrote into data/mqtt/passwd.
+    environment:
+      - MQTT_PASSWORD=${MQTT_PASSWORD:-}
     ports:
       - "${MQTT_TLS_PORT:-28883}:8883"
     # passwd is read-write so this start can chown it to the mosquitto user.
