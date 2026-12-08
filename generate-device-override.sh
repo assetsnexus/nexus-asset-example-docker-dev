@@ -3,8 +3,8 @@
 # host, derived from the blueprint's deviceRequirements. The base compose has no
 # host-specific devices, so this file is what makes gpiochip/i2c/spi/video/
 # usb-serial/rfkill work on whichever board the stack runs on.
-# consumer "external" is skipped. USB serial is mounted from /dev/serial/by-id,
-# never ttyUSB or ttyACM.
+# consumer "external" is skipped. USB serial mounts the present adapter nodes
+# (/dev/ttyACM*, /dev/ttyUSB*) plus /dev/serial/by-id for stable names.
 #
 #   ./generate-device-override.sh requirements.json [out.yml]
 #   ./generate-device-override.sh - [out.yml]     # no requirements (rfkill only)
@@ -130,11 +130,26 @@ for req in reqs:
     elif kind == "camera":
         add_camera_stack()
     elif kind == "usb-serial":
+        # USB-RS485/USB-serial adapters. The blueprint names one path per bus
+        # (e.g. /dev/ttyACM1), but enumeration swaps ttyACM0/ttyACM1 across
+        # reboots, so mount every adapter node that is present plus the stable
+        # /dev/serial/by-id directory. The node's port matcher probes the
+        # adapters and picks the one that answers its slave ids.
         serial_dir = os.path.join(dev_root, "serial/by-id")
         if os.path.isdir(serial_dir):
             volumes.append(f"{serial_dir}:/dev/serial/by-id:ro")
         else:
             skipped.append("/dev/serial/by-id")
+        for pattern in ("ttyACM*", "ttyUSB*"):
+            for host_dev in sorted(glob.glob(os.path.join(dev_root, pattern))):
+                if os.path.islink(host_dev):
+                    continue
+                rel = os.path.relpath(host_dev, dev_root)
+                devices.append(f"{host_dev}:/dev/{rel}")
+        # A non-standard path the blueprint explicitly named (e.g. /dev/ttyRS485).
+        node = match.get("device")
+        if node:
+            add_device(node)
     elif kind == "gpiochip":
         labels = []
         if match.get("chipLabel"):

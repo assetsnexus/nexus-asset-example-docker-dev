@@ -495,6 +495,19 @@ Two ways to populate the requirement:
    so the blueprint/compose can bind what exists. The node still opens the
    device **directly** (not proxied through the bridge).
 
+#### USB serial adapters (generic)
+
+A `kind: usb-serial` requirement (USB-RS485 meter/battery adapters, OBD-II,
+serial sensors — any blueprint, not just the powerstation) mounts **every**
+`/dev/ttyACM*` and `/dev/ttyUSB*` node that is present on the host, plus the
+`/dev/serial/by-id` directory for stable names. Enumeration swaps
+`ttyACM0`/`ttyACM1` across reboots, so the blueprint's `match.device` is a hint,
+not a hard requirement: `anx-assets-node` probes the visible adapters and picks
+the one that answers its slave ids. A path that is not present is simply not
+mounted, so the stack still starts; `cannot open /dev/ttyACMn: No such file`
+in the node log means the adapter is not visible — check the cable and re-run
+`./up.sh`.
+
 Non-root device access (gpiochip / i2c / spi / serial / video) stays on
 `anx-assets-node`; root-only operations (network contracts, BT pairing) go
 through the privileged `anx-bridge-os`.

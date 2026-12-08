@@ -159,3 +159,35 @@ if ! grep -qE '^    devices: \[\]$' "$TMP/out-empty.yml"; then
   exit 1
 fi
 echo "generate-device-override empty-host test: OK"
+
+# usb-serial: every present adapter node is mounted (enumeration swaps
+# ttyACM0/ttyACM1 across reboots, so the blueprint's path is only a hint) plus
+# /dev/serial/by-id for stable names. A named path the host does not have must
+# not be emitted, or Docker refuses to start the container.
+mkdir -p "$TMP/dev/serial/by-id"
+: > "$TMP/dev/ttyACM0"
+: > "$TMP/dev/ttyUSB0"
+ln -s ../../ttyACM0 "$TMP/dev/serial/by-id/usb-Test_Adapter-if00"
+printf '{"deviceRequirements":[{"id":"batt","kind":"usb-serial","consumer":"node","match":{"device":"/dev/ttyACM1"}}]}' > "$TMP/req-serial.json"
+DEV_ROOT="$TMP/dev" "$ROOT/generate-device-override.sh" "$TMP/req-serial.json" "$TMP/out-serial.yml" >/dev/null
+if ! grep -qF "/dev/ttyACM0:/dev/ttyACM0" "$TMP/out-serial.yml"; then
+  echo "FAIL (usb-serial): expected the present /dev/ttyACM0 adapter" >&2
+  cat "$TMP/out-serial.yml" >&2
+  exit 1
+fi
+if ! grep -qF "/dev/ttyUSB0:/dev/ttyUSB0" "$TMP/out-serial.yml"; then
+  echo "FAIL (usb-serial): expected the present /dev/ttyUSB0 adapter" >&2
+  cat "$TMP/out-serial.yml" >&2
+  exit 1
+fi
+if ! grep -qF "/dev/serial/by-id:/dev/serial/by-id:ro" "$TMP/out-serial.yml"; then
+  echo "FAIL (usb-serial): expected /dev/serial/by-id volume" >&2
+  cat "$TMP/out-serial.yml" >&2
+  exit 1
+fi
+if grep -qF "/dev/ttyACM1" "$TMP/out-serial.yml"; then
+  echo "FAIL (usb-serial): absent /dev/ttyACM1 must be skipped" >&2
+  cat "$TMP/out-serial.yml" >&2
+  exit 1
+fi
+echo "generate-device-override usb-serial (mount present adapters) test: OK"
