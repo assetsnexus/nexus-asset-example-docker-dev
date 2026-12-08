@@ -37,7 +37,7 @@ services:
     env_file:
       - .env
     environment:
-      - RUST_LOG=${RUST_LOG:-anx_assets_node=info,info}
+      - RUST_LOG=${RUST_LOG:-anx_assets_node=info,info,tokio_modbus::codec::rtu=error}
       - LOCAL_DATA_PATH=/app/local_data
       - VICTORIAMETRICS_URL=${VICTORIAMETRICS_URL:-http://victoriametrics:8428}
       - ANX_USB_ASSET_INIT_ROOT=/media/usb

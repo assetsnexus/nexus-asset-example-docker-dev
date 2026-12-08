@@ -93,6 +93,65 @@ append_compose_file() {
   echo "  COMPOSE_FILE=${cur}"
 }
 
+# The tokio_modbus RTU codec logs one WARN per undecodable byte. A wrong port /
+# baud / auto-reporting device on the bus can emit hundreds per second, which
+# fills the node's 2k log ring and hides the real errors. Append the directive
+# to an existing RUST_LOG (compose default already carries it for fresh .env).
+ensure_rust_log_quiet() {
+  local directive='tokio_modbus::codec::rtu=error' cur
+  grep -qE '^RUST_LOG=' .env || return 0
+  cur="$(grep -E '^RUST_LOG=' .env | head -1 | cut -d= -f2- || true)"
+  case ",${cur}," in
+    *",${directive},"*) return 0 ;;
+  esac
+  if [[ -z "$cur" ]]; then
+    sed -i "s|^RUST_LOG=.*|RUST_LOG=${directive}|" .env
+    echo "  RUST_LOG=${directive}"
+  else
+    sed -i "s|^RUST_LOG=.*|RUST_LOG=${cur},${directive}|" .env
+    echo "  RUST_LOG=${cur},${directive}"
+  fi
+}
+
+# Summarise the serial adapters the blueprint expects versus what is present.
+# ttyACM numbering is not stable, so a missing/garbled bus is usually solved by
+# assigning its /dev/serial/by-id/... path in the portal bus setup wizard.
+serial_preflight() {
+  [[ -f data/config/hardware-io.json ]] || return 0
+  python3 - data/config/hardware-io.json <<'PY' || true
+import glob, json, os, sys
+try:
+    doc = json.load(open(sys.argv[1]))
+except Exception:
+    raise SystemExit(0)
+reqs = doc.get("deviceRequirements") or doc.get("device_requirements") or []
+expected = []
+for r in reqs:
+    if not isinstance(r, dict):
+        continue
+    if r.get("kind") == "usb-serial" and r.get("consumer") in ("node", "service"):
+        dev = (r.get("match") or {}).get("device")
+        if dev:
+            expected.append((str(r.get("id") or dev), dev))
+if not expected:
+    raise SystemExit(0)
+present = sorted(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*"))
+by_id = sorted(glob.glob("/dev/serial/by-id/*"))
+print("  serial adapters present: " + (", ".join(present) if present else "none"))
+for p in present:
+    stable = [b for b in by_id if os.path.realpath(b) == os.path.realpath(p)]
+    if stable:
+        print(f"    {p} -> {stable[0]}")
+missing = [f"{i} ({d})" for i, d in expected if not os.path.exists(d)]
+if missing:
+    print("  WARN: blueprint expects serial adapter(s) not present on this host:", file=sys.stderr)
+    for m in missing:
+        print(f"        - {m}", file=sys.stderr)
+    print("        Plug the adapter in, or assign its /dev/serial/by-id/... path in the portal", file=sys.stderr)
+    print("        bus setup wizard (ttyACM numbering swaps across reboots), then re-run ./up.sh.", file=sys.stderr)
+PY
+}
+
 # Drop a compose file from COMPOSE_FILE (a stale generated override must not
 # keep referencing devices from a previous host / unplugged hardware).
 remove_compose_file() {
@@ -137,6 +196,7 @@ set_if_empty SINGLE_ASSET_MODE true
 set_if_empty SINGLE_ASSET_DIR asset-local
 set_if_empty OPERATION_MODE single_asset
 set_if_empty COMPOSE_FILE "docker-compose.yml:docker-compose.inference.yml"
+ensure_rust_log_quiet
 
 # Mount only the devices the blueprint named (cameras, i2c, spi, gpiochip). The
 # node writes the synced hardware_io config to data/config/hardware-io.json.
@@ -164,6 +224,7 @@ if [[ -f "$DEVICES_OVERRIDE" ]]; then
 else
   remove_compose_file "$DEVICES_OVERRIDE"
 fi
+serial_preflight
 
 require_docker
 ./prepare.sh
