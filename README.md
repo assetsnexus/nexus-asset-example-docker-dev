@@ -428,7 +428,7 @@ Physical phone/USB stick may not be available in CI — confirm with node logs (
 | Grafana empty | Profile `observe` off, or scrape still pointing at `:9090` — regenerate ZIP / re-run `prepare.sh` |
 | MQTT `not authorised` / `Connection Refused: not authorised` | `data/mqtt/passwd` is stale (password changed, or an old checkout). Re-run `./prepare.sh` to regenerate it from `MQTT_PASSWORD` in `.env`, then `docker compose up -d mqtt`. A fresh `git pull` alone does not rewrite the gitignored passwd |
 | `mqtt ingest event loop error … Connection refused (os error 111)` every ~2s | `MQTT_BROKER` points at `127.0.0.1`/`localhost`. The node runs in a bridge-network container, so that is the *container's* loopback, not the host. `prepare.sh` migrates a stale loopback value to `mqtts://mqtt:8883` (the compose service DNS); re-run `./up.sh` so the node container is recreated with the new env. If you set `MQTT_BROKER` to an IP, also set `MQTT_TLS_SERVER_NAME=mqtt` so the broker cert (SAN `DNS:mqtt`) verifies |
-| `Failed to decode response frame: Invalid function code 0x..` flood (hundreds/s), then `Batch read failed … modbus read timeout (slave N)` | The Modbus adapter is returning garbage: wrong adapter/baud/parity for that bus, or a non-Modbus device (e.g. an auto-reporting BMS) shares the port. `up.sh` prints `serial adapters present` and flags a blueprint-expected path that is missing. Assign each bus its stable `/dev/serial/by-id/...` path in the portal bus-setup wizard (ttyACM numbering swaps across reboots), verify with `ls -l /dev/serial/by-id`, and re-run `./up.sh` after (re)plugging so the container gets the node. The per-frame `tokio_modbus::codec::rtu` warnings are dampened by default via `RUST_LOG`; set `tokio_modbus::codec::rtu=warn` to see them again |
+| `Failed to decode response frame: Invalid function code 0x..` flood (hundreds/s), then `Batch read failed … modbus read timeout (slave N)` | The Modbus adapter is returning garbage: wrong adapter/baud/parity for that bus, or a non-Modbus device (e.g. an auto-reporting BMS) shares the port. `anx-assets-node` auto-detects and moves the whole bus to the adapter that answers its slave ids; make sure both adapters are actually mounted (`up.sh` prints `serial adapters present` and flags a missing blueprint-expected path — re-run `./up.sh` after (re)plugging). If it persists, force a wiring with a `/dev/serial/by-id/...` assignment in the portal bus-setup wizard or `data/config/serial-port-overrides.json`, and check the bus baud/parity. The per-frame `tokio_modbus::codec::rtu` warnings are dampened by default via `RUST_LOG`; set `tokio_modbus::codec::rtu=warn` to see them again |
 
 ## Files
 
@@ -503,11 +503,23 @@ serial sensors — any blueprint, not just the powerstation) mounts **every**
 `/dev/ttyACM*` and `/dev/ttyUSB*` node that is present on the host, plus the
 `/dev/serial/by-id` directory for stable names. Enumeration swaps
 `ttyACM0`/`ttyACM1` across reboots, so the blueprint's `match.device` is a hint,
-not a hard requirement: `anx-assets-node` probes the visible adapters and picks
-the one that answers its slave ids. A path that is not present is simply not
-mounted, so the stack still starts; `cannot open /dev/ttyACMn: No such file`
-in the node log means the adapter is not visible — check the cable and re-run
-`./up.sh`.
+not a hard requirement: `anx-assets-node` **auto-detects** which adapter is
+which. At startup it groups devices by their configured bus, probes each
+present adapter at that bus's baud rate for the bus's Modbus slave ids, and
+moves the whole bus to the adapter that answers. A path that is not present is
+simply not mounted, so the stack still starts; `cannot open /dev/ttyACMn: No
+such file` in the node log means the adapter is not visible — check the cable
+and re-run `./up.sh`.
+
+Auto-detection is the default. Hard overrides are optional and only needed for
+a deliberately fixed wiring:
+
+- **Per instance** — pick the bus port in the portal bus-setup wizard (prefer
+  the `/dev/serial/by-id/...` alias; `by-path` ties it to a USB socket).
+- **On the edge** — `data/config/serial-port-overrides.json`, a flat map from
+  a device id or configured bus path to a port:
+  `{ "comp-battery-1": "/dev/ttyACM1", "/dev/ttyACM0": "/dev/ttyUSB0" }`.
+  A bus with an override skips probing.
 
 Non-root device access (gpiochip / i2c / spi / serial / video) stays on
 `anx-assets-node`; root-only operations (network contracts, BT pairing) go

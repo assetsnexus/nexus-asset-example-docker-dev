@@ -4,6 +4,8 @@ docker-compose.override.yml
 docker-compose.devices.yml
 data/config/database.yaml
 data/config/general.yml
+# Host-specific serial wiring; see README. Not committed per edge.
+data/config/serial-port-overrides.json
 data/grafana/
 data/prometheus/
 data/mqtt/passwd
