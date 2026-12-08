@@ -511,6 +511,12 @@ simply not mounted, so the stack still starts; `cannot open /dev/ttyACMn: No
 such file` in the node log means the adapter is not visible — check the cable
 and re-run `./up.sh`.
 
+This works on a Raspberry Pi with zero manual wiring: the Pi's own PL011 /
+Bluetooth UART (`/dev/ttyAMA*`) and SoC UARTs (`/dev/ttyS*`) are **not**
+auto-detect candidates, so two USB-RS485 adapters that enumerate as, say,
+`ttyACM0` + `ttyACM2` (no `ttyACM1`) are still matched correctly. A built-in
+UART is only used when a blueprint explicitly configures it.
+
 Auto-detection is the default. Hard overrides are optional and only needed for
 a deliberately fixed wiring:
 
@@ -520,6 +526,21 @@ a deliberately fixed wiring:
   a device id or configured bus path to a port:
   `{ "comp-battery-1": "/dev/ttyACM1", "/dev/ttyACM0": "/dev/ttyUSB0" }`.
   A bus with an override skips probing.
+
+**Security:** automatically switching a bus to a different adapter is only
+automatic while the security periphery is **unarmed**. When the asset is armed,
+the node will not silently rewire a bus; the detected adapter must be approved
+by the asset owner/agent:
+
+```sh
+# approve the adapter the node detected (channel id is usb:/dev/ttyACMx)
+curl -sS -X POST http://127.0.0.1:${SERVER_PORT:-28480}/command/anx.asset.security.periphery.review \
+  -H 'content-type: application/json' \
+  -d '{"command":"anx.asset.security.periphery.review","payload":{"channelId":"usb:/dev/ttyACM2","decision":"verify"}}'
+```
+
+Until approved, the bus stays on its configured port and the node logs a
+`serial bus auto-switch blocked while armed` warning (rate-limited).
 
 Non-root device access (gpiochip / i2c / spi / serial / video) stays on
 `anx-assets-node`; root-only operations (network contracts, BT pairing) go
