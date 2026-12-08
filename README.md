@@ -126,7 +126,7 @@ After `docker compose up -d`, the node logs `awaiting provisioning` until it has
 
 ### 3. Bluetooth (ANX app)
 
-1. Host must run `bluetoothd`; adapter at `/sys/class/bluetooth/hci0`. Compose mounts `/run/dbus` and `/dev/rfkill`.
+1. Host must run `bluetoothd`; adapter at `/sys/class/bluetooth/hci0`. Compose mounts `/run/dbus`; `./up.sh` mounts `/dev/rfkill` when the host exposes it.
 2. `./prepare.sh` reports BLE readiness.
 3. `docker compose up -d` — node advertises **`ANX-NEW`** until registered, then **`ANX-<code>`**.
 4. Pair and provision from the ANX mobile app (blueprint must allow BLE / `bleApp`).
@@ -438,7 +438,7 @@ Physical phone/USB stick may not be available in CI — confirm with node logs (
 | `docker-compose.override.inference.example.yml` | Optional host camera/mic binds |
 | `prepare.sh` | Secrets, database.yaml, Grafana/Prometheus, `--with-inference` |
 | `import-asset.sh` | Apply portal ZIP without clobbering secrets |
-| `generate-device-override.sh` | Host-side: mount only the devices a blueprint's `deviceRequirements` names (gpiochip/i2c/spi/video/usb-serial) into `anx-assets-node` |
+| `generate-device-override.sh` | Host-side: mount only the devices a blueprint's `deviceRequirements` names (gpiochip/i2c/spi/video/usb-serial) **that exist on this host** into `anx-assets-node`; skips missing nodes instead of failing the stack |
 | `.env.example` | Documented defaults (no secrets) |
 | `.env.inference.example` | Edge sidecar env template |
 | `flows/port-io.json` | Node-RED port-io flow (`oem-io`) |
@@ -450,13 +450,18 @@ Physical phone/USB stick may not be available in CI — confirm with node logs (
 
 Blueprints whose edge node talks to hardware directly (`rasptank-native`,
 `freenove-hexapod-native`, `powerstation`) declare `deviceRequirements`
-(gpiochip / i2c / spi / video / usb-serial). The base compose mounts only
-`/dev/rfkill`; generate the rest on the host so the container sees exactly the
-buses the blueprint names:
+(gpiochip / i2c / spi / video / usb-serial). The base compose declares **no**
+host devices, because kernel device names differ per board and Docker refuses
+to start a container that references a path which does not exist (e.g. a
+sysfs-only `gpiochip` with no `/dev/gpiochipN` node, or an unplugged camera).
+`./up.sh` generates a host-detected override and adds it to `COMPOSE_FILE`, so
+the container sees exactly the buses the blueprint names — and nothing that is
+missing. Re-run `./up.sh` after changing hardware. To generate it by hand:
 
 ```sh
 ./generate-device-override.sh requirements.json   # writes docker-compose.devices.yml
 docker compose -f docker-compose.yml -f docker-compose.devices.yml up -d
+./generate-device-override.sh -                    # no requirements: rfkill only
 ```
 
 `requirements.json` is the blueprint's `deviceRequirements` (from the portal

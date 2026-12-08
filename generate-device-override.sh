@@ -1,30 +1,73 @@
 #!/bin/sh
-# Write a compose override that mounts only devices the blueprint named.
-# Base docker-compose.yml stays on /dev/rfkill. consumer "external" is skipped.
-# USB serial is mounted from /dev/serial/by-id, never ttyUSB or ttyACM.
+# Write a compose override that mounts only devices that actually exist on THIS
+# host, derived from the blueprint's deviceRequirements. The base compose has no
+# host-specific devices, so this file is what makes gpiochip/i2c/spi/video/
+# usb-serial/rfkill work on whichever board the stack runs on.
+# consumer "external" is skipped. USB serial is mounted from /dev/serial/by-id,
+# never ttyUSB or ttyACM.
 #
 #   ./generate-device-override.sh requirements.json [out.yml]
-#   SYSFS_GPIO=/sys/class/gpio
+#   ./generate-device-override.sh - [out.yml]     # no requirements (rfkill only)
+#   SYSFS_GPIO=/sys/class/gpio DEV_ROOT=/dev
+#
+# A sysfs gpiochip without a /dev/gpiochipN character node is skipped: Docker
+# fails with "no such file or directory" for a device path that is not present.
 set -u
-req_file=${1:-}
+req_file=${1:--}
 out_file=${2:-docker-compose.devices.yml}
 sysfs=${SYSFS_GPIO:-/sys/class/gpio}
-if [ -z "$req_file" ] || [ ! -f "$req_file" ]; then
-  echo "usage: $0 requirements.json [out.yml]" >&2
+if [ -n "$req_file" ] && [ "$req_file" != "-" ] && [ ! -f "$req_file" ]; then
+  echo "usage: $0 [requirements.json|-] [out.yml]" >&2
   exit 2
 fi
 
 python3 - "$req_file" "$out_file" "$sysfs" <<'PY'
-import json, os, sys
+import glob, json, os, stat as stat_mod, sys
+
 req_path, out_path, sysfs = sys.argv[1], sys.argv[2], sys.argv[3]
-doc = json.load(open(req_path))
-reqs = doc.get("deviceRequirements") or doc.get("device_requirements") or doc
-if isinstance(reqs, dict):
-    reqs = reqs.get("deviceRequirements") or []
-devices = ["/dev/rfkill:/dev/rfkill"]
+dev_root = (os.environ.get("DEV_ROOT", "/dev").rstrip("/") or "/dev")
+
+if req_path and req_path != "-":
+    doc = json.load(open(req_path))
+    reqs = doc.get("deviceRequirements") or doc.get("device_requirements") or doc
+    if isinstance(reqs, dict):
+        reqs = reqs.get("deviceRequirements") or []
+else:
+    reqs = []
+
+devices = []
 volumes = []
 groups = []
 cgroup_rules = []
+skipped = []
+
+
+def host_source(path):
+    """Host path for a node, resolved under DEV_ROOT when it is /dev-relative.
+
+    Docker `devices:` needs a real character node: skip symlinks (their target
+    is mounted under its own name) and names the kernel never materialised in
+    /dev (e.g. a sysfs gpiochip with no udev node).
+    """
+    if not path:
+        return None
+    if os.path.isabs(path):
+        rel = path[len("/dev/"):] if path.startswith("/dev/") else path
+        host = rel if os.path.isabs(rel) else os.path.join(dev_root, rel)
+    else:
+        host = os.path.join(dev_root, path)
+    if os.path.islink(host) or not os.path.exists(host):
+        return None
+    return host
+
+
+def add_device(path):
+    host = host_source(path)
+    target = path if os.path.isabs(path) else f"/dev/{path}"
+    if not host:
+        skipped.append(target)
+        return
+    devices.append(f"{host}:{target}")
 
 
 def add_camera_stack():
@@ -36,13 +79,8 @@ def add_camera_stack():
     the nodes visible, but Docker's device cgroup still denies open() unless the
     heap's char major is allowed — so emit a device_cgroup_rules entry too.
     """
-    import glob
-    import stat as stat_mod
-    dev_root = os.environ.get("DEV_ROOT", "/dev").rstrip("/") or "/dev"
     for pattern in ("video*", "media*", "v4l-subdev*", "dri/card*", "dri/render*", "i2c-*"):
         for host_dev in sorted(glob.glob(os.path.join(dev_root, pattern))):
-            # Skip symlinks (e.g. /dev/i2c-6 -> i2c-10): Docker devices: wants a
-            # real node, and the target is mounted under its own name.
             if os.path.islink(host_dev):
                 continue
             rel = os.path.relpath(host_dev, dev_root)
@@ -59,11 +97,13 @@ def add_camera_stack():
                 cgroup_rules.append(f"c {os.major(st.st_rdev)}:* rwm")
                 break
     # libcamera enumerates cameras through udev; without /run/udev it reads no
-    # device properties and reports "No cameras available!" (the strace shows
-    # openat("/run/udev/data/c235:*") -> ENOENT).
+    # device properties and reports "No cameras available!".
     volumes.append("/run/udev:/run/udev:ro")
     groups.append("video")
 
+
+# /dev/rfkill is optional (BLE). Only mount it when the host exposes it.
+add_device("rfkill")
 
 for req in reqs:
     if req.get("consumer") not in ("node", "service"):
@@ -72,16 +112,16 @@ for req in reqs:
     match = req.get("match") or {}
     if kind == "i2c":
         bus = match.get("busName") or "i2c-1"
-        devices.append(f"/dev/{bus}:/dev/{bus}")
+        add_device(bus)
     elif kind == "spi":
-        devices.append("/dev/spidev0.0:/dev/spidev0.0")
-        devices.append("/dev/spidev0.1:/dev/spidev0.1")
+        for node in ("spidev0.0", "spidev0.1"):
+            add_device(node)
     elif kind == "video":
         node = match.get("device")
         if node:
             # A specific video node (e.g. a USB camera) plus the video group so
             # the container can open a root:video device.
-            devices.append(f"{node}:{node}")
+            add_device(node)
             groups.append("video")
         else:
             # No explicit node = "the camera stack" (CSI/libcamera). Mounting
@@ -90,7 +130,11 @@ for req in reqs:
     elif kind == "camera":
         add_camera_stack()
     elif kind == "usb-serial":
-        volumes.append("/dev/serial/by-id:/dev/serial/by-id:ro")
+        serial_dir = os.path.join(dev_root, "serial/by-id")
+        if os.path.isdir(serial_dir):
+            volumes.append(f"{serial_dir}:/dev/serial/by-id:ro")
+        else:
+            skipped.append("/dev/serial/by-id")
     elif kind == "gpiochip":
         labels = []
         if match.get("chipLabel"):
@@ -107,15 +151,21 @@ for req in reqs:
             except OSError:
                 continue
             if label in labels:
-                devices.append(f"/dev/{name}:/dev/{name}")
+                # `host_source` skips a sysfs chip whose /dev node is absent.
+                add_device(name)
+
 lines = [
-    "# Generated from blueprint deviceRequirements. Do not mount unused buses.",
+    "# Generated from host devices and the blueprint deviceRequirements.",
+    "# Only nodes that exist on this host are mounted; re-run to refresh.",
     "services:",
     "  anx-assets-node:",
-    "    devices:",
 ]
-for dev in dict.fromkeys(devices):
-    lines.append(f"      - {dev}")
+if devices:
+    lines.append("    devices:")
+    for dev in dict.fromkeys(devices):
+        lines.append(f"      - {dev}")
+else:
+    lines.append("    devices: []")
 if volumes:
     lines.append("    volumes:")
     for vol in dict.fromkeys(volumes):
@@ -130,4 +180,10 @@ if cgroup_rules:
         lines.append(f"      - '{rule}'")
 open(out_path, "w").write("\n".join(lines) + "\n")
 print(out_path)
+if skipped:
+    print(
+        "generate-device-override: skipped (not present on this host): "
+        + ", ".join(dict.fromkeys(skipped)),
+        file=sys.stderr,
+    )
 PY

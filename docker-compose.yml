@@ -5,6 +5,8 @@
 # Full Edge AI:
 #   ./prepare.sh --with-inference
 #   docker compose -f docker-compose.yml -f docker-compose.inference.yml up -d
+# Host devices (rfkill/cameras/i2c/spi/gpiochip) are added by the generated
+# override: ./up.sh writes docker-compose.devices.yml and adds it to COMPOSE_FILE.
 #
 # Profiles (COMPOSE_PROFILES in .env): registry-db, observe, oem, oem-io, logs, inference
 # Always on: anx-assets-node + victoriametrics
@@ -78,8 +80,10 @@ services:
           create_host_path: true
       - /run/dbus:/run/dbus:rw
       - /var/run/dbus:/var/run/dbus:rw
-    devices:
-      - /dev/rfkill:/dev/rfkill
+    # Host-specific devices (rfkill, cameras, i2c/spi, gpiochip) are NOT declared
+    # here: the kernel names differ per board, and a missing path makes Docker
+    # refuse to start the container. ./up.sh generates docker-compose.devices.yml
+    # with only the nodes that exist on this host (see generate-device-override.sh).
     cap_add:
       - NET_ADMIN
       - NET_RAW

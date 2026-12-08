@@ -1,6 +1,7 @@
 .env
 .env.inference
 docker-compose.override.yml
+docker-compose.devices.yml
 data/config/database.yaml
 data/config/general.yml
 data/grafana/

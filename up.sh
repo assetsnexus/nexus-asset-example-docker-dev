@@ -93,6 +93,31 @@ append_compose_file() {
   echo "  COMPOSE_FILE=${cur}"
 }
 
+# Drop a compose file from COMPOSE_FILE (a stale generated override must not
+# keep referencing devices from a previous host / unplugged hardware).
+remove_compose_file() {
+  local drop="$1" cur new
+  cur="$(grep -E '^COMPOSE_FILE=' .env | head -1 | cut -d= -f2- || true)"
+  [[ -z "$cur" ]] && return 0
+  new="$(printf '%s' "$cur" | awk -v d="$drop" -F: '{
+    n=0; out=""
+    for (i=1; i<=NF; i++) {
+      if ($i == "" || $i == d) continue
+      out = (n++ ? out ":" : "") $i
+    }
+    print out
+  }')"
+  if [[ "$new" != "$cur" ]]; then
+    if [[ -z "$new" ]]; then
+      # Let compose fall back to its default docker-compose.yml discovery.
+      sed -i '/^COMPOSE_FILE=/d' .env
+    else
+      sed -i "s|^COMPOSE_FILE=.*|COMPOSE_FILE=${new}|" .env
+    fi
+    echo "  COMPOSE_FILE=${new:-<default>} (dropped ${drop})"
+  fi
+}
+
 # Host publishes only. Containers still listen on 8428 and 1880.
 # 8428 and 1880 are often already taken on a robot.
 if grep -qE '^VICTORIAMETRICS_PORT=8428$' .env; then
@@ -114,16 +139,30 @@ set_if_empty OPERATION_MODE single_asset
 set_if_empty COMPOSE_FILE "docker-compose.yml:docker-compose.inference.yml"
 
 # Mount only the devices the blueprint named (cameras, i2c, spi, gpiochip). The
-# node writes the synced hardware_io config to data/config/hardware-io.json;
-# generate the compose override from it when present so cameras are not left
-# unmounted (which makes them open "Live" but deliver no frames).
+# node writes the synced hardware_io config to data/config/hardware-io.json.
+#
+# The override is regenerated on every run and mounts only nodes that exist on
+# THIS host. A device path that is absent (e.g. a gpiochip that only exists in
+# sysfs with no /dev node, or a camera that is currently unplugged) makes
+# Docker refuse to start the whole container, so the generator auto-detects and
+# skips it. Re-run ./up.sh after changing hardware.
+DEVICES_OVERRIDE=docker-compose.devices.yml
+rm -f "$DEVICES_OVERRIDE"
 if [[ -f data/config/hardware-io.json ]]; then
-  if ./generate-device-override.sh data/config/hardware-io.json docker-compose.devices.yml >/dev/null 2>&1; then
-    append_compose_file docker-compose.devices.yml
+  if ! ./generate-device-override.sh data/config/hardware-io.json "$DEVICES_OVERRIDE"; then
+    echo "WARN: could not generate $DEVICES_OVERRIDE — starting without extra devices." >&2
+    rm -f "$DEVICES_OVERRIDE"
   fi
 else
   echo "WARN: data/config/hardware-io.json not found — cameras/i2c/spi/gpiochip are not mounted." >&2
-  echo "      Start the node once so it syncs hardware_io, then re-run ./up.sh." >&2
+  echo "      Generating a host-detected override (rfkill only for now); start the node once" >&2
+  echo "      so it syncs hardware_io, then re-run ./up.sh." >&2
+  ./generate-device-override.sh - "$DEVICES_OVERRIDE" || rm -f "$DEVICES_OVERRIDE"
+fi
+if [[ -f "$DEVICES_OVERRIDE" ]]; then
+  append_compose_file "$DEVICES_OVERRIDE"
+else
+  remove_compose_file "$DEVICES_OVERRIDE"
 fi
 
 require_docker

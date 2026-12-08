@@ -111,6 +111,7 @@ echo "generate-device-override kind:video (no device) test: OK"
 
 # A `kind: video` requirement WITH an explicit device mounts only that node
 # (plus the video group) — e.g. a USB camera at /dev/video2.
+: > "$TMP/dev/video2"
 printf '{"deviceRequirements":[{"id":"usb-cam","kind":"video","consumer":"node","match":{"device":"/dev/video2"}}]}' > "$TMP/req-usb.json"
 DEV_ROOT="$TMP/dev" "$ROOT/generate-device-override.sh" "$TMP/req-usb.json" "$TMP/out-usb.yml" >/dev/null
 if ! grep -qF "/dev/video2:/dev/video2" "$TMP/out-usb.yml"; then
@@ -124,3 +125,37 @@ if grep -qF "/dev/dma_heap:/dev/dma_heap" "$TMP/out-usb.yml"; then
   exit 1
 fi
 echo "generate-device-override kind:video (explicit device) test: OK"
+
+# Regression: a gpiochip that exists only in sysfs (no /dev/gpiochipN node)
+# must NOT be emitted — Docker fails with "error gathering device information
+# while adding custom device ... no such file or directory" and the whole
+# stack refuses to start. Only chips whose /dev node exists are mounted.
+mkdir -p "$TMP/sys-gpio/gpiochip0" "$TMP/sys-gpio/gpiochip569"
+echo "pinctrl-bcm2711" > "$TMP/sys-gpio/gpiochip0/label"
+echo "sysfs-only-chip" > "$TMP/sys-gpio/gpiochip569/label"
+: > "$TMP/dev/gpiochip0"
+printf '{"deviceRequirements":[{"id":"gpio","kind":"gpiochip","consumer":"node","match":{"chipLabels":["pinctrl-bcm2711","sysfs-only-chip"]}}]}' > "$TMP/req-gpio.json"
+SYSFS_GPIO="$TMP/sys-gpio" DEV_ROOT="$TMP/dev" \
+  "$ROOT/generate-device-override.sh" "$TMP/req-gpio.json" "$TMP/out-gpio.yml" >/dev/null
+if ! grep -qF "/dev/gpiochip0:/dev/gpiochip0" "$TMP/out-gpio.yml"; then
+  echo "FAIL (gpiochip): expected /dev/gpiochip0 mount" >&2
+  cat "$TMP/out-gpio.yml" >&2
+  exit 1
+fi
+if grep -qF "/dev/gpiochip569" "$TMP/out-gpio.yml"; then
+  echo "FAIL (gpiochip): sysfs-only chip without a /dev node must be skipped" >&2
+  cat "$TMP/out-gpio.yml" >&2
+  exit 1
+fi
+echo "generate-device-override gpiochip (skip missing /dev node) test: OK"
+
+# With no requirements and no host devices, the override must still be valid
+# compose (an empty device list), never a dangling `devices:` with no items.
+mkdir -p "$TMP/empty-dev"
+DEV_ROOT="$TMP/empty-dev" "$ROOT/generate-device-override.sh" - "$TMP/out-empty.yml" >/dev/null
+if ! grep -qE '^    devices: \[\]$' "$TMP/out-empty.yml"; then
+  echo "FAIL (empty): expected an empty devices list, not a dangling key" >&2
+  cat "$TMP/out-empty.yml" >&2
+  exit 1
+fi
+echo "generate-device-override empty-host test: OK"
