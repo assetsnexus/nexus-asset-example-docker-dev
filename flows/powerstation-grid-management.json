@@ -1,0 +1,113 @@
+[
+  {
+    "id": "ps-grid-tab",
+    "type": "tab",
+    "label": "Powerstation grid management",
+    "disabled": false,
+    "info": "Optional night/day grid throttling for the ANENJI powerstation.\n\nSubscribes to anx-assets-node MQTT telemetry and publishes a JSON control message to `anx/powerstation/cmd/grid`. The node maps each field to an inverter Modbus setting (MAX MAINS CHARGING CURRENT = grid draw, MAX CHARGING CURRENT = battery charge, output priority).\n\nRules:\n- Night / low PV and battery above reserve: stop grid charging, run from battery (drain SOC before sunrise).\n- PV not (forecast to be) enough and battery below reserve: allow grid draw again."
+  },
+  {
+    "id": "mqtt-broker",
+    "type": "mqtt-broker",
+    "name": "ANX broker",
+    "broker": "mqtt",
+    "port": "8883",
+    "tls": "mqtt",
+    "clientid": "node-red-powerstation-grid",
+    "autoConnect": true,
+    "usetls": true,
+    "ca": "/certs/ca.crt",
+    "username": "$(MQTT_USERNAME)",
+    "password": "$(MQTT_PASSWORD)"
+  },
+  {
+    "id": "in-grid-power",
+    "type": "mqtt in",
+    "z": "ps-grid-tab",
+    "name": "grid power (meters, per phase)",
+    "topic": "anx/powerstation/grid/+/+/power",
+    "qos": "1",
+    "datatype": "auto",
+    "broker": "mqtt-broker",
+    "x": 180,
+    "y": 80,
+    "wires": [["fn-state"]]
+  },
+  {
+    "id": "in-pv-power",
+    "type": "mqtt in",
+    "z": "ps-grid-tab",
+    "name": "PV power (per inverter)",
+    "topic": "anx/powerstation/pv/+/power",
+    "qos": "1",
+    "datatype": "auto",
+    "broker": "mqtt-broker",
+    "x": 170,
+    "y": 130,
+    "wires": [["fn-state"]]
+  },
+  {
+    "id": "in-batt-soc",
+    "type": "mqtt in",
+    "z": "ps-grid-tab",
+    "name": "battery SOC (per pack)",
+    "topic": "anx/powerstation/battery/+/soc",
+    "qos": "1",
+    "datatype": "auto",
+    "broker": "mqtt-broker",
+    "x": 170,
+    "y": 180,
+    "wires": [["fn-state"]]
+  },
+  {
+    "id": "fn-state",
+    "type": "function",
+    "z": "ps-grid-tab",
+    "name": "grid policy",
+    "func": "// Config (override in the flow or via $env)\nconst NIGHT_START_H = Number(env.get('GRID_NIGHT_START_H') || 22);\nconst NIGHT_END_H = Number(env.get('GRID_NIGHT_END_H') || 6);\nconst RESERVE_SOC = Number(env.get('GRID_RESERVE_SOC') || 35);\nconst GRID_MAX_A = Number(env.get('GRID_MAX_CURRENT_A') || 10);\nconst PV_ENOUGH_W = Number(env.get('GRID_PV_ENOUGH_W') || 800);\n\nconst ctx = context;\n// Sum power series; keep the latest per topic.\nif (/\\/grid\\//.test(msg.topic) && /\\/power$/.test(msg.topic)) {\n    const v = Number(msg.payload);\n    if (Number.isFinite(v)) {\n        const s = ctx.get('gridByTopic') || {};\n        s[msg.topic] = v;\n        ctx.set('gridByTopic', s);\n    }\n}\nif (/\\/pv\\/.*\\/power$/.test(msg.topic)) {\n    const v = Number(msg.payload);\n    if (Number.isFinite(v)) {\n        const s = ctx.get('pvByTopic') || {};\n        s[msg.topic] = v;\n        ctx.set('pvByTopic', s);\n    }\n}\nif (/\\/battery\\/.*\\/soc$/.test(msg.topic)) {\n    const v = Number(msg.payload);\n    if (Number.isFinite(v)) {\n        const s = ctx.get('socByTopic') || {};\n        s[msg.topic] = v;\n        ctx.set('socByTopic', s);\n    }\n}\n\nconst sum = (obj) => Object.values(obj || {}).reduce((a, b) => a + (Number(b) || 0), 0);\nconst gridW = sum(ctx.get('gridByTopic'));\nconst pvW = sum(ctx.get('pvByTopic'));\nconst socs = Object.values(ctx.get('socByTopic') || {}).map(Number).filter(Number.isFinite);\nconst soc = socs.length ? Math.min(...socs) : null;\n\nconst hour = new Date().getHours();\nconst night = NIGHT_START_H > NIGHT_END_H\n    ? (hour >= NIGHT_START_H || hour < NIGHT_END_H)\n    : (hour >= NIGHT_START_H && hour < NIGHT_END_H);\n\nconst lowPv = pvW < PV_ENOUGH_W;\n\n// Decision:\n// - night & SOC above reserve -> stop grid draw, run from battery (SBU).\n// - PV shortfall & SOC below reserve -> allow grid draw (UTI).\n// - otherwise keep the battery as the priority source and grid at the cap.\nlet gridMaxCurrentA = GRID_MAX_A;\nlet outputPriority = 'SBU';\nif (night && (soc === null || soc > RESERVE_SOC)) {\n    gridMaxCurrentA = 0;\n    outputPriority = 'SBU';\n} else if (lowPv && soc !== null && soc <= RESERVE_SOC) {\n    gridMaxCurrentA = GRID_MAX_A;\n    outputPriority = 'UTI';\n}\n\nconst cmd = {};\nfor (const n of [1, 2, 3]) {\n    cmd['inv' + n] = {\n        gridMaxCurrentA,\n        batteryMaxChargeA: Math.min(GRID_MAX_A * 3, Math.max(0, Math.round(GRID_MAX_A * 3))),\n        outputPriority\n    };\n}\n\nctx.set('lastDecision', { gridW, pvW, soc, night, gridMaxCurrentA, outputPriority });\nnode.status({ fill: gridMaxCurrentA === 0 ? 'blue' : 'green', shape: 'dot', text: `soc=${soc} pv=${pvW}W grid=${gridW}W` });\nmsg.payload = cmd;\nmsg.topic = 'anx/powerstation/cmd/grid';\nreturn msg;",
+    "outputs": 1,
+    "x": 430,
+    "y": 130,
+    "wires": [["out-cmd"]]
+  },
+  {
+    "id": "out-cmd",
+    "type": "mqtt out",
+    "z": "ps-grid-tab",
+    "name": "set inverter limits",
+    "topic": "anx/powerstation/cmd/grid",
+    "qos": "1",
+    "retain": "false",
+    "broker": "mqtt-broker",
+    "x": 200,
+    "y": 300,
+    "wires": []
+  },
+  {
+    "id": "tick",
+    "type": "inject",
+    "z": "ps-grid-tab",
+    "name": "re-evaluate every 5 min",
+    "props": [{ "p": "payload" }],
+    "repeat": "300",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 190,
+    "y": 230,
+    "wires": [["fn-state"]]
+  },
+  {
+    "id": "help",
+    "type": "comment",
+    "z": "ps-grid-tab",
+    "name": "Config: GRID_NIGHT_START_H=22 GRID_NIGHT_END_H=6 GRID_RESERVE_SOC=35 GRID_MAX_CURRENT_A=10 GRID_PV_ENOUGH_W=800",
+    "info": "Set these in Node-RED `settings.js` (process.env) or as flow/global env.\n\nTopics are produced by anx-assets-node (blueprint mapping pm-powerstation-mqtt-grid):\n- anx/powerstation/grid/<meter>/<phase>/voltage|power\n- anx/powerstation/pv/<inverter>/voltage|current\n- anx/powerstation/battery/<pack>/soc|current\n- anx/powerstation/cmd/grid  <- this flow writes\n\nBroker: the deploy example's authenticated TLS broker (mqtts://mqtt:8883). Give this Node-RED instance the same MQTT_USERNAME/MQTT_PASSWORD.",
+    "x": 330,
+    "y": 30,
+    "wires": []
+  }
+]

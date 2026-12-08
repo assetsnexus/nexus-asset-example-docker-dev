@@ -391,6 +391,34 @@ Enable profile `oem` for **Mosquitto** and **Node-RED** when you want prototype 
 
 Profile `oem-io` starts Mosquitto and a separate Node-RED service (`nodered-io`, host port `NODERED_IO_PORT`, default **31881**; the container still listens on 1880) with `flows/port-io.json`. The flow subscribes to `anx/<assetId>/port/<portId>/{active,error}` and publishes `relay_state` plus green and red LED topics. The broker is TLS on `mqtt:8883`. Set the `ipc-mqtt` node user to `anx` and the password from `prepare.sh` in the Node-RED editor — the flow file does not store credentials. The CA is mounted at `/certs/ca.crt`. Unit 10 of the Modbus slave reads `data/protocol_mappings/pm-anx-port-io-v1.json`.
 
+#### Powerstation grid management (optional)
+
+The powerstation blueprint exposes an MQTT control/telemetry binding (`pm-powerstation-mqtt-grid`, added by region migration `2026_12_09_powerstation_mqtt_grid_control.ts`). `anx-assets-node` publishes the grid/PV/battery series on the broker (`anx/powerstation/...`, prefix configurable on the `bus-mqtt` bus):
+
+| Topic | Metric |
+|-------|--------|
+| `grid/<meter>/<phase>/voltage` | meter phase voltage (3 grid inputs) |
+| `grid/<meter>/<phase>/power` | meter phase power (3 grid inputs) |
+| `inverter/<inverter>/grid_power` | inverter grid draw |
+| `pv/<inverter>/voltage` | PV voltage |
+| `pv/<inverter>/current` | PV current |
+| `battery/<pack>/soc` | battery SOC |
+| `battery/<pack>/current` | battery current |
+
+For control the node subscribes to `anx/powerstation/cmd/grid`; publish one JSON message and the node writes the matching inverter Modbus settings (only the fields you send are written):
+
+```json
+{
+  "inv1": { "gridMaxCurrentA": 0, "batteryMaxChargeA": 30, "outputPriority": "SBU" },
+  "inv2": { "gridMaxCurrentA": 0, "batteryMaxChargeA": 30, "outputPriority": "SBU" },
+  "inv3": { "gridMaxCurrentA": 0, "batteryMaxChargeA": 30, "outputPriority": "SBU" }
+}
+```
+
+`gridMaxCurrentA` = inverter grid input max current (register 333, how much the inverter draws), `batteryMaxChargeA` = battery max charge/load current (register 332), `outputPriority` selects battery/grid/PV priority. The writable inputs are also exposed as metricsIndex entries (`setpoint.inverter.max_mains_charging_current_a`, `setpoint.inverter.max_charging_current_a`, `setpoint.inverter.output_priority`, `setpoint.inverter.battery_charging_priority`) so they render as config metrics in the portal.
+
+The example flow `flows/powerstation-grid-management.json` implements the night/day policy: during the night (and above a SOC reserve) it sets `gridMaxCurrentA=0` and battery priority so the pack drains before sunrise; when PV is short and SOC is below reserve it restores grid draw. Copy it to `volumes/nodered/flows.json` before first start (or import it in the Node-RED editor), and give the Node-RED MQTT broker the `anx` user / `MQTT_PASSWORD` (the compose passes both env vars, the CA is at `/certs/ca.crt`). Tunables: `GRID_NIGHT_START_H` (22), `GRID_NIGHT_END_H` (6), `GRID_RESERVE_SOC` (35), `GRID_MAX_CURRENT_A` (10), `GRID_PV_ENOUGH_W` (800).
+
 ## Acceptance runbook (init paths)
 
 Use different blueprints (e.g. plain full asset, BLE runtime enabled, serial/OEM custom container). Create one prototype instance each. Use **one IPC (or checkout) per asset**.

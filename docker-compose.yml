@@ -368,9 +368,14 @@ services:
     restart: unless-stopped
     environment:
       - TZ=UTC
+      # Used by the optional powerstation grid-management flow's MQTT broker.
+      - MQTT_USERNAME=${MQTT_USERNAME:-anx}
+      - MQTT_PASSWORD=${MQTT_PASSWORD:-}
     volumes:
       - ./volumes/nodered:/data
       - /sys:/sys:ro
+      # Broker CA so Node-RED can verify the mqtts://mqtt:8883 broker.
+      - ./data/mqtt/certs/ca.crt:/certs/ca.crt:ro
     ports:
       - "${NODERED_PORT:-31880}:1880"
     depends_on:
