@@ -242,32 +242,45 @@ detect_session() {
   fi
   command -v loginctl >/dev/null 2>&1 || return 1
   local sid type active name disp
+  local fb_name="" fb_type="" fb_disp=""
   for sid in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
     type="$(loginctl show-session "$sid" -p Type --value 2>/dev/null || true)"
-    active="$(loginctl show-session "$sid" -p Active --value 2>/dev/null || true)"
-    [[ "$active" == "yes" ]] || continue
     case "$type" in x11|wayland) ;; *) continue ;; esac
     name="$(loginctl show-session "$sid" -p Name --value 2>/dev/null || true)"
-    disp="$(loginctl show-session "$sid" -p Display --value 2>/dev/null || true)"
     [[ -n "$name" ]] || continue
-    SESS_USER="$name"
-    local uid home
-    uid="$(id -u "$name" 2>/dev/null || echo 1000)"
-    home="$(getent passwd "$name" 2>/dev/null | cut -d: -f6 || true)"
-    [[ -n "$home" ]] || home="/home/$name"
-    if [[ "$type" == "wayland" ]]; then
-      SESS_WAYLAND="${disp:-wayland-0}"
-      SESS_XDG="/run/user/$uid"
-    else
-      SESS_DISPLAY="${disp:-:0}"
-      SESS_XAUTHORITY="$home/.Xauthority"
-      if [[ ! -f "$SESS_XAUTHORITY" && -f "/run/user/$uid/gdm/Xauthority" ]]; then
-        SESS_XAUTHORITY="/run/user/$uid/gdm/Xauthority"
-      fi
+    disp="$(loginctl show-session "$sid" -p Display --value 2>/dev/null || true)"
+    active="$(loginctl show-session "$sid" -p Active --value 2>/dev/null || true)"
+    if [[ "$active" == "yes" ]]; then
+      _apply_session "$name" "$type" "$disp"
+      return 0
     fi
-    return 0
+    # Remember the first graphical session even if it is not the active VT
+    # (e.g. the user switched to a TTY); the browser still works there.
+    if [[ -z "$fb_name" ]]; then fb_name="$name"; fb_type="$type"; fb_disp="$disp"; fi
   done
+  if [[ -n "$fb_name" ]]; then
+    _apply_session "$fb_name" "$fb_type" "$fb_disp"
+    return 0
+  fi
   return 1
+}
+
+_apply_session() {
+  local name="$1" type="$2" disp="$3" uid home
+  SESS_USER="$name"
+  uid="$(id -u "$name" 2>/dev/null || echo 1000)"
+  home="$(getent passwd "$name" 2>/dev/null | cut -d: -f6 || true)"
+  [[ -n "$home" ]] || home="/home/$name"
+  if [[ "$type" == "wayland" ]]; then
+    SESS_WAYLAND="${disp:-wayland-0}"
+    SESS_XDG="/run/user/$uid"
+  else
+    SESS_DISPLAY="${disp:-:0}"
+    SESS_XAUTHORITY="$home/.Xauthority"
+    if [[ ! -f "$SESS_XAUTHORITY" && -f "/run/user/$uid/gdm/Xauthority" ]]; then
+      SESS_XAUTHORITY="/run/user/$uid/gdm/Xauthority"
+    fi
+  fi
 }
 
 # Drop root to the graphical session user (the browser must own the seat).
@@ -449,7 +462,23 @@ stop_proxy() {
 # --- supervisor --------------------------------------------------------------
 
 supervise() {
+  # The desktop session may start after this service at boot. Wait for it (or
+  # fall back to cage on the seat) instead of detecting once and launching with
+  # no DISPLAY — that is why the kiosk only appeared when started by hand.
+  local waited=0
+  while true; do
+    detect_session || true
+    if [[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ]]; then break; fi
+    if [[ -n "$SESS_USER" && "$SESS_USER" != "root" ]]; then break; fi
+    if [[ "$waited" -ge 120 ]] && command -v cage >/dev/null 2>&1; then break; fi
+    if [[ "$waited" -eq 0 ]]; then
+      log "kiosk: waiting for a graphical session…"
+    fi
+    sleep 3
+    waited=$((waited + 3))
+  done
   drop_to_session --supervise
+  log "kiosk: session user=${SESS_USER:-$(id -un)} display=${SESS_DISPLAY:-${WAYLAND_DISPLAY:-none}}"
   resolve_browser || { log "kiosk: no browser found (install chromium)"; exit 1; }
   start_proxy
   trap 'stop_browser; stop_proxy' EXIT INT TERM
@@ -516,8 +545,10 @@ write_unit() {
   sudo tee "$UNIT_PATH" >/dev/null <<EOF
 [Unit]
 Description=ANX kiosk display (blueprint web UI)
-After=multi-user.target docker.service
+After=multi-user.target graphical.target docker.service
 Wants=docker.service
+# Keep restarting even if the browser/session is not ready yet at boot.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -585,6 +616,11 @@ verify_kiosk() {
   else
     log "  FAIL unit inactive (journalctl -u $UNIT_NAME -n 40)"
     ok=1
+  fi
+  if systemctl is-enabled --quiet "$UNIT_NAME" 2>/dev/null; then
+    log "  ok   unit enabled (starts at boot)"
+  else
+    log "  WARN unit not enabled (systemctl enable $UNIT_NAME)"
   fi
   if [[ -f /usr/local/share/ca-certificates/anx-kiosk.crt ]]; then
     log "  ok   CA in the system trust store"
