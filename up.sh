@@ -395,16 +395,36 @@ fi
 # node container has no browser/X11, so the browser runs on the host.
 # (installed above, before the stack check)
 
+# True when the node reports the asset is already paired/registered.
+asset_paired() {
+  local port
+  port="$(grep -E '^INTERNAL_PORT=' .env 2>/dev/null | head -1 | cut -d= -f2- || true)"
+  port="${port:-28481}"
+  curl -fsS --max-time 3 "http://127.0.0.1:${port}/kiosk/pairing/status" 2>/dev/null \
+    | python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("0")
+    raise SystemExit
+print("1" if d.get("paired") else "0")' 2>/dev/null || echo 0
+}
+
 echo ""
-echo "Edge node is up. Services are running and waiting for pairing."
-echo "Next, on this machine: start the robot sidecar (../asset-demo-pirobot-sidecar/up.sh)."
-echo "Then pair with any one method: 1 manual ZIP, 2 USB, 3 Bluetooth, 4 pairing link."
-echo "Pairing link (token and registry public HTTPS origin from the portal, not the registry listen port):"
-echo "  ./pair.sh '<pairing-link-or-token>'"
-echo "  # or manually (the REST API is HTTPS; -k skips the self-signed loopback cert):"
-echo "  curl -k -sS -X POST https://127.0.0.1:\${SERVER_PORT:-28480}/command/anx.asset.pairing.redeem \\"
-echo "    -H 'content-type: application/json' \\"
-echo "    -d '{\"command\":\"anx.asset.pairing.redeem\",\"payload\":{\"url\":\"https://REGISTRY_URL/api/public/asset-pairing/redeem\",\"token\":\"TOKEN\",\"role\":\"primary\"}}'"
-echo "  Optional, private registry CA (file on the host: data/certs/registry-ca.crt):"
-echo "    add \"caFile\":\"/app/local_data/certs/registry-ca.crt\" to payload"
-echo "  Or skip TLS verification: add \"ignoreSslErrors\":true to payload"
+if [[ "$(asset_paired)" == "1" ]]; then
+  echo "Edge node is up. This asset is already registered and paired."
+  echo "No pairing step is needed."
+else
+  echo "Edge node is up. Services are running and waiting for pairing."
+  echo "Next, on this machine: start the robot sidecar (../asset-demo-pirobot-sidecar/up.sh)."
+  echo "Then pair with any one method: 1 manual ZIP, 2 USB, 3 Bluetooth, 4 pairing link."
+  echo "Pairing link (token and registry public HTTPS origin from the portal, not the registry listen port):"
+  echo "  ./pair.sh '<pairing-link-or-token>'"
+  echo "  # or manually (the REST API is HTTPS; -k skips the self-signed loopback cert):"
+  echo "  curl -k -sS -X POST https://127.0.0.1:\${SERVER_PORT:-28480}/command/anx.asset.pairing.redeem \\"
+  echo "    -H 'content-type: application/json' \\"
+  echo "    -d '{\"command\":\"anx.asset.pairing.redeem\",\"payload\":{\"url\":\"https://REGISTRY_URL/api/public/asset-pairing/redeem\",\"token\":\"TOKEN\",\"role\":\"primary\"}}'"
+  echo "  Optional, private registry CA (file on the host: data/certs/registry-ca.crt):"
+  echo "    add \"caFile\":\"/app/local_data/certs/registry-ca.crt\" to payload"
+  echo "  Or skip TLS verification: add \"ignoreSslErrors\":true to payload"
+fi

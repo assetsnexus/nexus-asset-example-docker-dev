@@ -583,7 +583,16 @@ install_kiosk() {
   sudo systemctl restart "$UNIT_NAME" || log "  WARN: could not start $UNIT_NAME"
   log "  kiosk supervisor: $(systemctl is-active "$UNIT_NAME" 2>/dev/null || echo unknown)"
   sleep 3
-  verify_kiosk || log "  WARN: kiosk verification reported problems (see ./kiosk.sh --status)"
+  if ! verify_kiosk; then
+    # The cert/CA or the HTTPS proxy is broken (expired cert, missing CA after
+    # an OS update, stale proxy). Regenerate and restart once, then re-check.
+    log "  kiosk verification failed; regenerating the certificate and restarting"
+    rm -rf "$CERT_DIR"
+    gen_certs && trust_ca || log "  WARN: could not regenerate the kiosk CA"
+    sudo systemctl restart "$UNIT_NAME" || true
+    sleep 3
+    verify_kiosk || log "  WARN: kiosk still failing (see ./kiosk.sh --status)"
+  fi
   log "  the UI opens full-screen on the display the blueprint selects"
 }
 
