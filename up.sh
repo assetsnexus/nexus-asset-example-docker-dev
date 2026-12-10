@@ -11,16 +11,22 @@ cd "$ROOT"
 source "${ROOT}/require-docker.sh"
 
 RECREATE=0
+KIOSK_RECONFIGURE=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -r|--recreate)
       RECREATE=1
       shift
       ;;
+    -K|--reconfigure)
+      KIOSK_RECONFIGURE=1
+      shift
+      ;;
     -h|--help)
-      echo "Usage: ./up.sh [-r]"
-      echo "  -r, --recreate  Remove containers and networks (docker compose down), then start."
-      echo "                  Bind-mounted ./data and ./volumes are kept."
+      echo "Usage: ./up.sh [-r] [-K]"
+      echo "  -r, --recreate     Remove containers and networks (docker compose down), then start."
+      echo "                     Bind-mounted ./data and ./volumes are kept."
+      echo "  -K, --reconfigure  Re-ask the kiosk-display question (current value is the default)."
       exit 0
       ;;
     *)
@@ -69,6 +75,17 @@ set_if_empty() {
     else
       echo "${key}=${val}" >> .env
     fi
+  fi
+}
+
+# Set a key unconditionally (used for the kiosk answer, which may be re-asked).
+set_env() {
+  local key="$1"
+  local val="$2"
+  if grep -qE "^${key}=" .env 2>/dev/null; then
+    sed -i "s|^${key}=.*|${key}=${val}|" .env
+  else
+    echo "${key}=${val}" >> .env
   fi
 }
 
@@ -198,6 +215,50 @@ set_if_empty OPERATION_MODE single_asset
 set_if_empty COMPOSE_FILE "docker-compose.yml:docker-compose.inference.yml"
 ensure_rust_log_quiet
 
+# Ask once whether this host should show the blueprint UI full-screen. The
+# answer is remembered in .env; `./up.sh -K` re-asks with the current value as
+# the default. When enabled, the node is told not to spawn a browser itself and
+# the host supervisor is installed after the stack is up.
+ask_kiosk() {
+  local cur def ans
+  cur="$(grep -E '^ANX_KIOSK_ENABLED=' .env 2>/dev/null | head -1 | cut -d= -f2- || true)"
+  def="false"
+  [[ "$cur" == "true" ]] && def="true"
+  if [[ -z "$cur" || "$KIOSK_RECONFIGURE" -eq 1 ]]; then
+    if [[ -t 0 ]]; then
+      read -r -p "Enable the kiosk display (full-screen blueprint UI on this host)? [${def}] " ans || true
+      ans="${ans:-$def}"
+      case "$ans" in
+        y|Y|yes|YES|true|1) ans=true ;;
+        *) ans=false ;;
+      esac
+      set_env ANX_KIOSK_ENABLED "$ans"
+      cur="$ans"
+    elif [[ -z "$cur" ]]; then
+      set_env ANX_KIOSK_ENABLED false
+      cur=false
+    fi
+  fi
+  if [[ "$cur" == "true" ]]; then
+    set_env ANX_KIOSK_HOST_LAUNCH 1
+  else
+    set_env ANX_KIOSK_HOST_LAUNCH ""
+  fi
+}
+
+# Install/refresh the host supervisor once the stack is healthy.
+install_kiosk_if_enabled() {
+  local cur
+  cur="$(grep -E '^ANX_KIOSK_ENABLED=' .env 2>/dev/null | head -1 | cut -d= -f2- || true)"
+  if [[ "$cur" == "true" ]]; then
+    ./kiosk.sh --install || echo "WARN: kiosk install failed (run ./kiosk.sh --install to see why)" >&2
+  fi
+}
+
+# Ask the kiosk question before the stack starts so the node container boots in
+# host-launch mode (the host supervisor owns the display).
+ask_kiosk
+
 # Mount only the devices the blueprint named (cameras, i2c, spi, gpiochip). The
 # node writes the synced hardware_io config to data/config/hardware-io.json.
 #
@@ -319,9 +380,7 @@ fi
 
 # Start the host-side kiosk browser if the blueprint configured a display. The
 # node container has no browser/X11, so the browser runs on the host.
-if [[ -f data/config/displays.json ]]; then
-  ./kiosk.sh || echo "WARN: kiosk launcher failed (run ./kiosk.sh to see why)" >&2
-fi
+install_kiosk_if_enabled
 
 echo ""
 echo "Edge node is up. Services are running and waiting for pairing."

@@ -65,6 +65,9 @@ services:
       - ANX_BRIDGE_OS_URL=${ANX_BRIDGE_OS_URL:-http://host.docker.internal:3060}
       - ANX_BRIDGE_OS_LOCAL_TOKEN=${ANX_BRIDGE_OS_LOCAL_TOKEN:-}
       - ANX_BRIDGE_OS_CAPABILITIES=${ANX_BRIDGE_OS_CAPABILITIES:-bridge_network,bridge_os_system}
+      # Set by ./up.sh when the host-side kiosk supervisor owns the display: the
+      # container must not try to spawn a browser (it has no X11).
+      - ANX_KIOSK_HOST_LAUNCH=${ANX_KIOSK_HOST_LAUNCH:-}
     entrypoint: ["/bin/sh", "/app/failsafe-entrypoint.sh"]
     command: ["/app/anx-assets-node"]
     volumes:

@@ -37,6 +37,35 @@ Pulls `eu1.dockerreg.sdk.assetsnexus.org/anx.asset.node:latest` (multi-arch amd6
 
 Edge AI pulls `eu1.dockerreg.sdk.assetsnexus.org/nexus/inference/anx.inference.backend:0.1.3` (`ANX_INFERENCE_IMAGE` / `ANX_INFERENCE_TAG` in `.env`, which is what Compose substitutes). `.env.inference` is only the container environment.
 
+## Kiosk display (host-side browser)
+
+A blueprint can declare `displays` (which output, `main`/`smallest`/`mirror`, borderless, chat). The node serves that UI at `/kiosk/<output>` on the internal port; the **browser runs on the host** because the container has no browser or X11.
+
+`./up.sh` asks once whether this host should show the kiosk UI and remembers the answer in `.env` (`ANX_KIOSK_ENABLED`). Re-ask with the current value as the default:
+
+```bash
+./up.sh -K          # or --reconfigure
+```
+
+When enabled, `./up.sh` runs `./kiosk.sh --install`, which:
+
+- installs `chromium` (and `cage`, `xdotool`, `wmctrl`, `libnss3-tools` when available),
+- generates a self-signed certificate for `localhost`/`127.0.0.1` and adds its CA to the OS trust store (and the user's NSS DB), so the browser accepts HTTPS without a warning,
+- installs and starts `anx-kiosk.service` (systemd, `Restart=always`), so the UI comes up on boot and restarts if it is closed,
+- sets `ANX_KIOSK_HOST_LAUNCH=1` so the container does not try to spawn a browser itself.
+
+The supervisor finds the active graphical session (X11 or Wayland) and launches the browser there full-screen on the output the blueprint selected. It follows the dev-bar **Windowed** / **Move display** controls through `/kiosk/outputs` (the OS window is resized/moved, not reloaded).
+
+```bash
+./kiosk.sh --status      # unit + browser + node display state
+./kiosk.sh --once        # launch once in the current session (no autostart)
+./kiosk.sh --uninstall   # stop the unit and remove the trusted CA
+```
+
+HTTPS is on by default (`ANX_KIOSK_HTTPS=true`, port `ANX_KIOSK_HTTPS_PORT=28443`). Set `ANX_KIOSK_HTTPS=false` to serve the kiosk over plain loopback HTTP instead.
+
+**Restarting:** use `./restart.sh` (or `./up.sh`) instead of `docker restart`. `docker restart` reuses the last generated `docker-compose.devices.yml`, which can reference a device that moved (ttyACM numbering swaps across reboots) and then fails with `no such file or directory`.
+
 ## Which containers are required vs optional
 
 | Service | Profile | Production? | Notes |
