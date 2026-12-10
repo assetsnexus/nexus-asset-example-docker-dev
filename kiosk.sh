@@ -501,7 +501,10 @@ once() {
   fi
   desired="${cur:-${ids%%,*}}"
   launch_browser "$desired" "$win" "$conn"
-  log "kiosk: launched (run ./kiosk.sh --install for autostart)"
+  log "kiosk: launched (Ctrl-C to stop; run ./kiosk.sh --install for autostart)"
+  trap 'stop_browser; stop_proxy' EXIT INT TERM
+  wait "$BROWSER_PID" 2>/dev/null || true
+  stop_proxy
 }
 
 # --- install / uninstall / status -------------------------------------------
