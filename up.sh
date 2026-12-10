@@ -372,6 +372,12 @@ if ! "$DOCKER" compose up -d --wait --wait-timeout 180; then
   dump_bad_logs
   exit 1
 fi
+
+# Install/refresh the host kiosk supervisor before the stack check: the
+# supervisor waits for the node, so it is useful even if a service is still
+# settling (and a stack check failure must not skip the kiosk install).
+install_kiosk_if_enabled
+
 if ! check_stack; then
   echo "One or more services are not up." >&2
   dump_bad_logs
@@ -380,7 +386,7 @@ fi
 
 # Start the host-side kiosk browser if the blueprint configured a display. The
 # node container has no browser/X11, so the browser runs on the host.
-install_kiosk_if_enabled
+# (installed above, before the stack check)
 
 echo ""
 echo "Edge node is up. Services are running and waiting for pairing."
