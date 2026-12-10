@@ -317,6 +317,12 @@ if ! check_stack; then
   exit 1
 fi
 
+# Start the host-side kiosk browser if the blueprint configured a display. The
+# node container has no browser/X11, so the browser runs on the host.
+if [[ -f data/config/displays.json ]]; then
+  ./kiosk.sh || echo "WARN: kiosk launcher failed (run ./kiosk.sh to see why)" >&2
+fi
+
 echo ""
 echo "Edge node is up. Services are running and waiting for pairing."
 echo "Next, on this machine: start the robot sidecar (../asset-demo-pirobot-sidecar/up.sh)."
