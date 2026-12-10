@@ -18,7 +18,7 @@ while [[ $# -gt 0 ]]; do
       RECREATE=1
       shift
       ;;
-    -K|--reconfigure)
+    -K|--reconfigure|-k)
       KIOSK_RECONFIGURE=1
       shift
       ;;
@@ -367,10 +367,17 @@ if [[ -n "$mqtt_status" && "$mqtt_status" != *"(healthy)"* ]]; then
   "$DOCKER" compose up -d --force-recreate --no-deps mqtt >/dev/null 2>&1 || true
 fi
 if ! "$DOCKER" compose up -d --wait --wait-timeout 180; then
-  echo "Compose did not reach a running stack." >&2
+  # `--wait` treats a one-shot init container that exits 0 (e.g. minio-init) as
+  # "not running". Fall back to the service check: if every long-running
+  # service is up/healthy, the stack is fine.
+  echo "Compose --wait did not settle; checking the long-running services..." >&2
   "$DOCKER" compose ps -a >&2 || true
-  dump_bad_logs
-  exit 1
+  if ! check_stack; then
+    echo "One or more services are not up." >&2
+    dump_bad_logs
+    install_kiosk_if_enabled
+    exit 1
+  fi
 fi
 
 # Install/refresh the host kiosk supervisor before the stack check: the
