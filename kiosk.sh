@@ -277,9 +277,10 @@ _apply_session() {
   else
     SESS_DISPLAY="${disp:-:0}"
     SESS_XAUTHORITY="$home/.Xauthority"
-    if [[ ! -f "$SESS_XAUTHORITY" && -f "/run/user/$uid/gdm/Xauthority" ]]; then
-      SESS_XAUTHORITY="/run/user/$uid/gdm/Xauthority"
-    fi
+    local candidate
+    for candidate in "$home/.Xauthority" "/run/user/$uid/gdm/Xauthority" "/run/user/$uid/sddm/Xauthority" "/run/user/$uid/lightdm/Xauthority"; do
+      if [[ -f "$candidate" ]]; then SESS_XAUTHORITY="$candidate"; break; fi
+    done
   fi
 }
 
