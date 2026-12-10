@@ -11,6 +11,7 @@
 #   ./kiosk.sh --supervise   run the supervisor loop (used by systemd)
 #   ./kiosk.sh --once        launch once in the current graphical session
 #   ./kiosk.sh --status      print the unit + display status
+#   ./kiosk.sh --verify      check unit, CA trust, HTTPS, display, browser
 #   ./kiosk.sh               same as --once
 #
 # The supervisor keeps the UI full-screen on the display the node selected
@@ -549,6 +550,8 @@ install_kiosk() {
   sudo systemctl enable "$UNIT_NAME" >/dev/null 2>&1 || true
   sudo systemctl restart "$UNIT_NAME" || log "  WARN: could not start $UNIT_NAME"
   log "  kiosk supervisor: $(systemctl is-active "$UNIT_NAME" 2>/dev/null || echo unknown)"
+  sleep 3
+  verify_kiosk || log "  WARN: kiosk verification reported problems (see ./kiosk.sh --status)"
   log "  the UI opens full-screen on the display the blueprint selects"
 }
 
@@ -571,12 +574,54 @@ status_kiosk() {
   log "node:    $(kiosk_state)"
 }
 
+# Check the installed kiosk end to end: unit, CA trust, HTTPS reachability,
+# node display config, and a running browser. Returns non-zero on a hard
+# failure (unit inactive / HTTPS unreachable / no display).
+verify_kiosk() {
+  local ok=0 state cur win ids conn
+  log "==> Kiosk verify"
+  if systemctl is-active --quiet "$UNIT_NAME" 2>/dev/null; then
+    log "  ok   unit active"
+  else
+    log "  FAIL unit inactive (journalctl -u $UNIT_NAME -n 40)"
+    ok=1
+  fi
+  if [[ -f /usr/local/share/ca-certificates/anx-kiosk.crt ]]; then
+    log "  ok   CA in the system trust store"
+  else
+    log "  WARN CA not in the system trust store (HTTPS may warn)"
+  fi
+  if [[ "$HTTPS_ENABLED" == "1" ]]; then
+    if curl -fsS --max-time 3 --cacert "$CERT_DIR/ca.crt" "https://localhost:${HTTPS_PORT}/health" >/dev/null 2>&1; then
+      log "  ok   kiosk HTTPS reachable (https://localhost:${HTTPS_PORT})"
+    else
+      log "  FAIL kiosk HTTPS not reachable (https://localhost:${HTTPS_PORT})"
+      ok=1
+    fi
+  fi
+  state="$(kiosk_state)"
+  IFS='|' read -r cur win ids conn <<< "$state"
+  if [[ -n "$ids" ]]; then
+    log "  ok   node display: ${cur:-${ids%%,*}} (${conn:-?})"
+  else
+    log "  FAIL node has no display configured (blueprint displays / config sync)"
+    ok=1
+  fi
+  if pgrep -f "kiosk/" >/dev/null 2>&1; then
+    log "  ok   browser running"
+  else
+    log "  WARN browser not running (journalctl -u $UNIT_NAME -n 40)"
+  fi
+  return "$ok"
+}
+
 case "${1:---once}" in
   --install)   install_kiosk ;;
   --uninstall) uninstall_kiosk ;;
   --supervise) supervise ;;
   --once)      once ;;
   --status)    status_kiosk ;;
+  --verify)    verify_kiosk ;;
   -h|--help)
     sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'
     ;;

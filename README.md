@@ -58,11 +58,14 @@ The supervisor finds the active graphical session (X11 or Wayland) and launches 
 
 ```bash
 ./kiosk.sh --status      # unit + browser + node display state
+./kiosk.sh --verify      # unit, CA trust, HTTPS, display, browser (exit 1 on failure)
 ./kiosk.sh --once        # launch once in the current session (no autostart)
 ./kiosk.sh --uninstall   # stop the unit and remove the trusted CA
 ```
 
 HTTPS is on by default (`ANX_KIOSK_HTTPS=true`, port `ANX_KIOSK_HTTPS_PORT=28443`). Set `ANX_KIOSK_HTTPS=false` to serve the kiosk over plain loopback HTTP instead.
+
+**Pairing:** the node's REST API is HTTPS on `SERVER_PORT` (28480) with a self-signed loopback cert. Use `./pair.sh '<pairing-link-or-token>'` (prompts if omitted) or `curl -k -sS -X POST https://127.0.0.1:28480/command/anx.asset.pairing.redeem ...`.
 
 **Restarting:** use `./restart.sh` (or `./up.sh`) instead of `docker restart`. `docker restart` reuses the last generated `docker-compose.devices.yml`, which can reference a device that moved (ttyACM numbering swaps across reboots) and then fails with `no such file or directory`.
 
