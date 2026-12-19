@@ -532,6 +532,14 @@ if [[ -n "$mqtt_status" && "$mqtt_status" != *"(healthy)"* ]]; then
   echo "  recreating mqtt (status: ${mqtt_status})"
   "$DOCKER" compose up -d --force-recreate --no-deps mqtt >/dev/null 2>&1 || true
 fi
+# Redis reads REDIS_PASSWORD only at start. A .env password change (or a stale
+# container from before prepare.sh wrote the password) leaves it unhealthy and
+# blocks the node/inference. Recreate it when it is not healthy.
+redis_status="$("$DOCKER" compose ps redis --format '{{.Status}}' 2>/dev/null || true)"
+if [[ -n "$redis_status" && "$redis_status" != *"(healthy)"* ]]; then
+  echo "  recreating redis (status: ${redis_status})"
+  "$DOCKER" compose up -d --force-recreate --no-deps redis >/dev/null 2>&1 || true
+fi
 if ! "$DOCKER" compose up -d --wait --wait-timeout 180; then
   # `--wait` treats a one-shot init container that exits 0 (e.g. minio-init) as
   # "not running". Fall back to the service check: if every long-running

@@ -45,8 +45,10 @@ services:
     depends_on:
       mongodb:
         condition: service_healthy
+      # The inference retries Redis; a slow AOF load must not block the whole
+      # stack (the asset node is the primary service).
       redis:
-        condition: service_healthy
+        condition: service_started
       minio:
         condition: service_healthy
       anx-assets-node:
