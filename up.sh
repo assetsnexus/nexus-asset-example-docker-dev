@@ -532,13 +532,42 @@ if [[ -n "$mqtt_status" && "$mqtt_status" != *"(healthy)"* ]]; then
   echo "  recreating mqtt (status: ${mqtt_status})"
   "$DOCKER" compose up -d --force-recreate --no-deps mqtt >/dev/null 2>&1 || true
 fi
+# Redis 7 AOF corruption after an unclean Pi shutdown leaves the container
+# unhealthy with "Bad file format reading the append only file". Back up the
+# AOF dir and run redis-check-aof --fix; if that fails, move the AOF aside so
+# Redis starts fresh (the node rebuilds its state).
+repair_redis_aof() {
+  local dir="volumes/redis/appendonlydir" manifest backup
+  [[ -d "$dir" ]] || return 0
+  manifest="$(find "$dir" -maxdepth 1 -name '*.manifest' | head -1 || true)"
+  [[ -n "$manifest" ]] || return 0
+  backup="${dir}.bak.$(date +%s)"
+  echo "  redis AOF repair: backing up ${dir} -> ${backup}"
+  cp -a "$dir" "$backup" || return 1
+  if "$DOCKER" run --rm -v "$PWD/volumes/redis:/data" redis:7-alpine \
+      redis-check-aof --fix "/data/appendonlydir/$(basename "$manifest")" >/tmp/anx-redis-aof-fix.log 2>&1; then
+    echo "  redis AOF repaired (backup: ${backup})"
+    return 0
+  fi
+  echo "  WARN: redis-check-aof --fix failed; moving the AOF aside so Redis starts fresh" >&2
+  echo "        (backup: ${backup}; recent Redis state is lost, the node rebuilds it)" >&2
+  mv "$dir" "${dir}.corrupt.$(date +%s)" || return 1
+  return 0
+}
 # Redis reads REDIS_PASSWORD only at start. A .env password change (or a stale
 # container from before prepare.sh wrote the password) leaves it unhealthy and
-# blocks the node/inference. Recreate it when it is not healthy.
+# blocks the node/inference. Recreate it when it is not healthy. A corrupted
+# AOF (unclean Pi shutdown) is repaired first, with a backup.
 redis_status="$("$DOCKER" compose ps redis --format '{{.Status}}' 2>/dev/null || true)"
 if [[ -n "$redis_status" && "$redis_status" != *"(healthy)"* ]]; then
   echo "  recreating redis (status: ${redis_status})"
+  "$DOCKER" compose stop redis >/dev/null 2>&1 || true
+  repair_redis_aof
   "$DOCKER" compose up -d --force-recreate --no-deps redis >/dev/null 2>&1 || true
+fi
+if [[ "$(cat /proc/sys/vm/overcommit_memory 2>/dev/null || echo 0)" != "1" ]]; then
+  echo "  WARN: vm.overcommit_memory is not 1; Redis background saves may fail." >&2
+  echo "        Run: sudo sysctl vm.overcommit_memory=1  (persist in /etc/sysctl.conf)" >&2
 fi
 if ! "$DOCKER" compose up -d --wait --wait-timeout 180; then
   # `--wait` treats a one-shot init container that exits 0 (e.g. minio-init) as

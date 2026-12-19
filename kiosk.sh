@@ -390,7 +390,9 @@ stop_browser() {
 launch_browser() {
   local output="$1" windowed="$2" connector="${3:-}" url
   if [[ "$HTTPS_READY" == "1" ]]; then
-    url="https://localhost:${HTTPS_PORT}/kiosk/${output}"
+    # The TLS terminator binds 127.0.0.1; `localhost` may resolve to ::1 first
+    # on a Pi and fail. The cert SAN includes IP:127.0.0.1.
+    url="https://127.0.0.1:${HTTPS_PORT}/kiosk/${output}"
   else
     url="http://127.0.0.1:${INTERNAL_PORT}/kiosk/${output}"
   fi
@@ -638,10 +640,10 @@ verify_kiosk() {
     log "  WARN CA not in the system trust store (HTTPS may warn)"
   fi
   if [[ "$HTTPS_ENABLED" == "1" ]]; then
-    if curl -fsS --max-time 3 --cacert "$CERT_DIR/ca.crt" "https://localhost:${HTTPS_PORT}/health" >/dev/null 2>&1; then
-      log "  ok   kiosk HTTPS reachable (https://localhost:${HTTPS_PORT})"
+    if curl -fsS --max-time 3 --cacert "$CERT_DIR/ca.crt" "https://127.0.0.1:${HTTPS_PORT}/health" >/dev/null 2>&1; then
+      log "  ok   kiosk HTTPS reachable (https://127.0.0.1:${HTTPS_PORT})"
     else
-      log "  FAIL kiosk HTTPS not reachable (https://localhost:${HTTPS_PORT})"
+      log "  FAIL kiosk HTTPS not reachable (https://127.0.0.1:${HTTPS_PORT})"
       ok=1
     fi
   fi
@@ -650,8 +652,9 @@ verify_kiosk() {
   if [[ -n "$ids" ]]; then
     log "  ok   node display: ${cur:-${ids%%,*}} (${conn:-?})"
   else
-    log "  FAIL node has no display configured (blueprint displays / config sync)"
-    ok=1
+    # The supervisor waits for the blueprint `displays` sync; a missing display
+    # is a warning, not a hard failure (the kiosk is optional).
+    log "  WARN node has no display configured yet (blueprint displays / config sync)"
   fi
   if pgrep -f "kiosk/" >/dev/null 2>&1; then
     log "  ok   browser running"
