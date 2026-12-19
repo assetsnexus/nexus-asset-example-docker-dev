@@ -350,7 +350,7 @@ if [[ -f volumes/postgres/PG_VERSION && ! -f volumes/postgres/data/PG_VERSION ]]
     sh -c 'find /pg -mindepth 1 -maxdepth 1 ! -name data -exec mv {} /pg/data/ \;'
 fi
 
-if has_profile oem || has_profile oem-io; then
+if has_profile oem || has_profile oem-io || has_profile mqtt; then
   # shellcheck disable=SC1091
   source .env
   if [[ -z "${MQTT_PASSWORD:-}" ]]; then

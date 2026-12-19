@@ -451,6 +451,39 @@ For control the node subscribes to `anx/powerstation/cmd/grid`; publish one JSON
 
 The example flow `flows/powerstation-grid-management.json` implements the night/day policy: during the night (and above a SOC reserve) it sets `gridMaxCurrentA=0` and battery priority so the pack drains before sunrise; when PV is short and SOC is below reserve it restores grid draw. Copy it to `volumes/nodered/flows.json` before first start (or import it in the Node-RED editor), and give the Node-RED MQTT broker the `anx` user / `MQTT_PASSWORD` (the compose passes both env vars, the CA is at `/certs/ca.crt`). Tunables: `GRID_NIGHT_START_H` (22), `GRID_NIGHT_END_H` (6), `GRID_RESERVE_SOC` (35), `GRID_MAX_CURRENT_A` (10), `GRID_PV_ENOUGH_W` (800).
 
+#### Two Node-RED modes (`./up.sh` asks once)
+
+`./up.sh` asks once whether this host should run Node-RED and remembers the
+answer in `.env` (`ANX_NODERED_ENABLED`, `ANX_NODERED_MODE`,
+`ANX_NODERED_COPY_FLOWS`). Re-ask with `./up.sh -N`.
+
+| Mode | What starts | Admin URL for the node |
+|------|-------------|------------------------|
+| `container` | compose `nodered` + `mqtt` (`oem` profile) | `http://nodered:1880` |
+| `native` | compose `mqtt` only; an already-running Node-RED on `127.0.0.1:1880` | `http://host.docker.internal:1880` |
+| `disabled` | no Node-RED; `mqtt` still starts when the blueprint uses MQTT | — |
+
+In `native` mode `up.sh` autodetects `127.0.0.1:1880`, asks whether to use it,
+and can copy `flows/grid-relais.json` into `~/.node-red/flows.json` (backing up
+the existing file and patching the broker to `127.0.0.1:<MQTT_TLS_PORT>`).
+
+The node installs blueprint flows through the Node-RED admin API. The admin
+URL must be reachable from the node container, so `up.sh` sets
+`ANX_NODERED_ADMIN_ALLOW=host.docker.internal,nodered`; the node still refuses
+any host not on that allowlist (loopback is always allowed).
+
+#### Cluster hub Grid Relais (optional)
+
+The cluster hub blueprint (`bp-assets-cluster-hub`) carries the migrated
+`flows/grid-relais.json` in its `configurations.node_red` slot. The flow
+subscribes to `anx/hub/grid/...` and `anx/hub/port/grid-switch/active`, and
+publishes the relay command to `anx/hub/cmd/grid-relay` (`{state: 0|1}`) and
+the derived metrics to `anx/hub/flow/telemetry`. Remote-control actions
+`grid_relay_toggle` / `grid_reset` publish `{action: toggle|reset}` to
+`anx/hub/cmd/grid-relay-flow`. The relay is before the rail-1 3P fuse on the
+grid cable (GPIO BCM 4, fail-safe closed). See
+`anx-region-node_2/docs/plans/assets_mvp/demo-assets-v2/asset-blueprints/cluster-hub/node-red-new/README.md`.
+
 ## Acceptance runbook (init paths)
 
 Use different blueprints (e.g. plain full asset, BLE runtime enabled, serial/OEM custom container). Create one prototype instance each. Use **one IPC (or checkout) per asset**.

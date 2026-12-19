@@ -12,6 +12,7 @@ source "${ROOT}/require-docker.sh"
 
 RECREATE=0
 KIOSK_RECONFIGURE=0
+NODERED_RECONFIGURE=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -r|--recreate)
@@ -22,11 +23,16 @@ while [[ $# -gt 0 ]]; do
       KIOSK_RECONFIGURE=1
       shift
       ;;
+    -N|--nodered)
+      NODERED_RECONFIGURE=1
+      shift
+      ;;
     -h|--help)
-      echo "Usage: ./up.sh [-r] [-K]"
+      echo "Usage: ./up.sh [-r] [-K] [-N]"
       echo "  -r, --recreate     Remove containers and networks (docker compose down), then start."
       echo "                     Bind-mounted ./data and ./volumes are kept."
       echo "  -K, --reconfigure  Re-ask the kiosk-display question (current value is the default)."
+      echo "  -N, --nodered      Re-ask the Node-RED question (container / native / disabled)."
       exit 0
       ;;
     *)
@@ -61,9 +67,10 @@ ensure_profile() {
   echo "  COMPOSE_PROFILES=${cur}"
 }
 
-# Single-asset edge, Mosquitto for the robot sidecar, and on-device inference.
+# Single-asset edge and on-device inference. The MQTT broker / Node-RED
+# profiles are decided by ask_nodered() below (the broker may be needed even
+# when Node-RED is disabled, e.g. the cluster hub's MQTT telemetry rail).
 ensure_profile registry-db
-ensure_profile oem
 ensure_profile inference
 
 set_if_empty() {
@@ -215,6 +222,164 @@ set_if_empty OPERATION_MODE single_asset
 set_if_empty COMPOSE_FILE "docker-compose.yml:docker-compose.inference.yml"
 ensure_rust_log_quiet
 
+# Drop a profile from COMPOSE_PROFILES (used when Node-RED is disabled).
+remove_profile() {
+  local drop="$1" cur new
+  cur="$(grep -E '^COMPOSE_PROFILES=' .env | head -1 | cut -d= -f2- || true)"
+  [[ -z "$cur" ]] && return 0
+  new="$(printf '%s' "$cur" | awk -v d="$drop" -F, '{
+    n=0; out=""
+    for (i=1; i<=NF; i++) {
+      if ($i == "" || $i == d) continue
+      out = (n++ ? out "," : "") $i
+    }
+    print out
+  }')"
+  if [[ "$new" != "$cur" ]]; then
+    if [[ -z "$new" ]]; then
+      sed -i '/^COMPOSE_PROFILES=/d' .env
+    else
+      sed -i "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=${new}|" .env
+    fi
+    echo "  COMPOSE_PROFILES=${new:-<default>} (dropped ${drop})"
+  fi
+}
+
+# True when the synced blueprint has an MQTT binding (the node needs the broker
+# even when Node-RED is disabled).
+blueprint_uses_mqtt() {
+  [[ -f data/config/component_protocol_bindings.json ]] || return 1
+  grep -q '"protocolFamily"[[:space:]]*:[[:space:]]*"mqtt' data/config/component_protocol_bindings.json 2>/dev/null
+}
+
+# Copy the Grid Relais flow into a native Node-RED userDir. The flow is the
+# bootstrap copy; the blueprint's `node_red` slot remains the source of truth.
+copy_native_flows() {
+  local src="${ROOT}/flows/grid-relais.json"
+  local dir="${HOME}/.node-red"
+  local port
+  if [[ ! -f "$src" ]]; then
+    echo "  WARN: ${src} not found; import the flow manually" >&2
+    return 0
+  fi
+  mkdir -p "$dir"
+  if [[ -f "$dir/flows.json" ]]; then
+    cp "$dir/flows.json" "$dir/flows.json.bak.$(date +%s)"
+    echo "  backed up ~/.node-red/flows.json"
+  fi
+  port="$(grep -E '^MQTT_TLS_PORT=' .env 2>/dev/null | head -1 | cut -d= -f2- || true)"
+  port="${port:-28883}"
+  # Native Node-RED runs on the host: reach the compose broker on its host
+  # port and use the host CA path instead of the container /certs path.
+  sed -e 's|"broker": "$(MQTT_BROKER_HOST)"|"broker": "127.0.0.1"|' \
+      -e "s|\"port\": \"\$(MQTT_BROKER_PORT)\"|\"port\": \"${port}\"|" \
+      -e "s|\"ca\": \"/certs/ca.crt\"|\"ca\": \"${ROOT}/data/mqtt/certs/ca.crt\"|" \
+      "$src" > "$dir/flows.json"
+  echo "  wrote ~/.node-red/flows.json (broker 127.0.0.1:${port}); restart the native Node-RED to load it"
+  echo "  set MQTT_USERNAME/MQTT_PASSWORD in the native Node-RED environment (or the flow broker node)"
+}
+
+# Ask once whether this host should run Node-RED, and in which mode. The
+# answer is remembered in .env; `./up.sh -N` re-asks with the current value as
+# the default. Modes:
+#   container — compose `nodered` service (oem profile), broker on mqtt:8883
+#   native    — an already-running Node-RED on 127.0.0.1:1880
+#   disabled  — no Node-RED; the broker still runs when the blueprint uses MQTT
+ask_nodered() {
+  local cur def ans mode native copy
+  cur="$(grep -E '^ANX_NODERED_ENABLED=' .env 2>/dev/null | head -1 | cut -d= -f2- || true)"
+  def="false"
+  [[ "$cur" == "true" ]] && def="true"
+  if [[ -z "$cur" || "$NODERED_RECONFIGURE" -eq 1 ]]; then
+    if [[ -t 0 ]]; then
+      read -r -p "Enable Node-RED on this host (grid relay / OEM flows)? [${def}] " ans || true
+      ans="${ans:-$def}"
+      case "$ans" in
+        y|Y|yes|YES|true|1) ans=true ;;
+        *) ans=false ;;
+      esac
+      set_env ANX_NODERED_ENABLED "$ans"
+      cur="$ans"
+    elif [[ -z "$cur" ]]; then
+      set_env ANX_NODERED_ENABLED false
+      cur=false
+    fi
+  fi
+
+  if [[ "$cur" != "true" ]]; then
+    set_env ANX_NODERED_MODE ""
+    set_env ANX_NODERED_ADMIN_URL ""
+    set_env ANX_NODERED_ADMIN_ALLOW ""
+    set_env ANX_NODERED_COPY_FLOWS false
+    remove_profile oem
+    if blueprint_uses_mqtt; then
+      ensure_profile mqtt
+    else
+      remove_profile mqtt
+    fi
+    return
+  fi
+
+  native=0
+  if curl -fsS --max-time 2 http://127.0.0.1:1880/settings >/dev/null 2>&1; then
+    native=1
+  fi
+  mode="$(grep -E '^ANX_NODERED_MODE=' .env 2>/dev/null | head -1 | cut -d= -f2- || true)"
+  if [[ -z "$mode" || "$NODERED_RECONFIGURE" -eq 1 ]]; then
+    if [[ -t 0 ]]; then
+      if [[ "$native" -eq 1 ]]; then
+        read -r -p "A native Node-RED answers on 127.0.0.1:1880. Use it instead of the local container? [Y/n] " ans || true
+        case "${ans:-y}" in
+          n|N|no|NO) mode=container ;;
+          *) mode=native ;;
+        esac
+      else
+        read -r -p "Node-RED mode: container (compose service) or native (already running on 127.0.0.1:1880)? [container] " ans || true
+        case "${ans:-container}" in
+          native|NATIVE|n|N) mode=native ;;
+          *) mode=container ;;
+        esac
+      fi
+      set_env ANX_NODERED_MODE "$mode"
+    else
+      mode="${mode:-container}"
+      set_env ANX_NODERED_MODE "$mode"
+    fi
+  fi
+
+  if [[ "$mode" == "native" ]]; then
+    # The node container reaches the host loopback via host.docker.internal;
+    # the allowlist keeps the admin API from accepting arbitrary remote hosts.
+    set_env ANX_NODERED_ADMIN_URL "http://host.docker.internal:1880"
+    set_env ANX_NODERED_ADMIN_ALLOW "host.docker.internal,nodered"
+    ensure_profile mqtt
+    remove_profile oem
+    copy="$(grep -E '^ANX_NODERED_COPY_FLOWS=' .env 2>/dev/null | head -1 | cut -d= -f2- || true)"
+    if [[ -z "$copy" || "$NODERED_RECONFIGURE" -eq 1 ]]; then
+      if [[ -t 0 ]]; then
+        read -r -p "Copy the Grid Relais flow into ~/.node-red/flows.json (backup first)? [Y/n] " ans || true
+        case "${ans:-y}" in
+          n|N|no|NO) copy=false ;;
+          *) copy=true ;;
+        esac
+      else
+        copy="${copy:-false}"
+      fi
+      set_env ANX_NODERED_COPY_FLOWS "$copy"
+    fi
+    if [[ "$copy" == "true" ]]; then
+      copy_native_flows
+    fi
+  else
+    ensure_profile oem
+    set_env ANX_NODERED_ADMIN_URL "http://nodered:1880"
+    set_env ANX_NODERED_ADMIN_ALLOW "host.docker.internal,nodered"
+    set_env ANX_NODERED_COPY_FLOWS false
+    set_env MQTT_BROKER_HOST "mqtt"
+    set_env MQTT_BROKER_PORT "8883"
+  fi
+}
+
 # Ask once whether this host should show the blueprint UI full-screen. The
 # answer is remembered in .env; `./up.sh -K` re-asks with the current value as
 # the default. When enabled, the node is told not to spawn a browser itself and
@@ -255,9 +420,10 @@ install_kiosk_if_enabled() {
   fi
 }
 
-# Ask the kiosk question before the stack starts so the node container boots in
-# host-launch mode (the host supervisor owns the display).
+# Ask the kiosk and Node-RED questions before the stack starts so the node
+# container boots with the right env (host-launch mode, Node-RED admin URL).
 ask_kiosk
+ask_nodered
 
 # Mount only the devices the blueprint named (cameras, i2c, spi, gpiochip). The
 # node writes the synced hardware_io config to data/config/hardware-io.json.

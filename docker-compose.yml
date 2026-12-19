@@ -68,6 +68,13 @@ services:
       # Set by ./up.sh when the host-side kiosk supervisor owns the display: the
       # container must not try to spawn a browser (it has no X11).
       - ANX_KIOSK_HOST_LAUNCH=${ANX_KIOSK_HOST_LAUNCH:-}
+      # Node-RED flow install (blueprint `node_red` slot). up.sh sets the admin
+      # URL for the chosen mode (container `nodered:1880` or native
+      # `host.docker.internal:1880`) and the allowlist that lets the installer
+      # accept it. Empty = loopback only.
+      - ANX_NODERED_ENABLED=${ANX_NODERED_ENABLED:-}
+      - ANX_NODERED_ADMIN_URL=${ANX_NODERED_ADMIN_URL:-}
+      - ANX_NODERED_ADMIN_ALLOW=${ANX_NODERED_ADMIN_ALLOW:-}
     entrypoint: ["/bin/sh", "/app/failsafe-entrypoint.sh"]
     command: ["/app/anx-assets-node"]
     volumes:
@@ -319,7 +326,9 @@ services:
 
   mqtt:
     logging: *default-logging
-    profiles: ["oem", "oem-io"]
+    # `mqtt` is its own profile so a native Node-RED (or a blueprint that only
+    # needs the broker) can run the broker without the `nodered` container.
+    profiles: ["oem", "oem-io", "mqtt"]
     image: eclipse-mosquitto:latest
     container_name: anx-ipc-mqtt
     restart: always
@@ -374,6 +383,11 @@ services:
       # Used by the optional powerstation grid-management flow's MQTT broker.
       - MQTT_USERNAME=${MQTT_USERNAME:-anx}
       - MQTT_PASSWORD=${MQTT_PASSWORD:-}
+      # Broker endpoint for the flow's mqtt-broker node (env substitution).
+      # Container mode: the compose service. Native mode: up.sh patches the
+      # copied flow to 127.0.0.1:<MQTT_TLS_PORT>.
+      - MQTT_BROKER_HOST=${MQTT_BROKER_HOST:-mqtt}
+      - MQTT_BROKER_PORT=${MQTT_BROKER_PORT:-8883}
     volumes:
       - ./volumes/nodered:/data
       - /sys:/sys:ro
